@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         liblib|civitai助手-封面+模型信息
 // @namespace    http://tampermonkey.net/
-// @version      3.2.1
+// @version      3.2.2
 // @description  liblib|civitai助手，下载封面+模型信息，支持拖动悬浮面板
 // @author       kaiery
 // @match        https://www.liblib.ai/modelinfo/*
@@ -21,13 +21,6 @@
     // 仅保留 liblib 流程仍在复用的少量全局状态，避免在多个辅助函数间层层传参。
     var model_name_ver;
     var textDesc, uuid, buildId, webid, modelId, modelName, modelVersionId;
-    const default_download_pic_num = 100;
-    // 封面选择模式：
-    // - image：封面优先选图片；若无图片则兜底选第一个媒体
-    // - video：封面优先选视频；若无视频则兜底选第一个图片，再兜底第一个媒体
-    let coverSaveMode = 'video';
-    // 是否下载 model_name_ver 子文件夹内的媒体图片（封面始终下载，不受该开关影响）
-    let downloadImages = true;
 
 
     // 获取当前站点
@@ -556,10 +549,9 @@
                     const modelDirHandle = await dirHandle.getDirectoryHandle(model_name_ver, { create: true });
 
                     const mediaCandidates = authImages.filter(item => item && item.imageUrl);
+                    // 按接口顺序取首个媒体作为封面；子目录保存全部图片和视频（包含封面）。
                     const coverItem = mediaCandidates[0] ?? null;
-                    const additionalMediaCandidates = downloadImages
-                        ? mediaCandidates.filter(item => item && item !== coverItem).slice(0, default_download_pic_num)
-                        : [];
+                    const additionalMediaCandidates = mediaCandidates;
 
                     const totalUnits = (coverItem ? 1 : 0) + additionalMediaCandidates.length + 2;
                     let completedUnits = 0;
@@ -603,11 +595,7 @@
 
                     if (coverItem) {
                         const coverUrl = coverItem.imageUrl;
-                        let coverExt = coverUrl.split("/").pop().split(".").pop();
-                        const tmp = coverExt.indexOf("?");
-                        if (tmp > 0) {
-                            coverExt = coverExt.substring(0, tmp);
-                        }
+                        const coverExt = getSafeExtensionFromUrl(coverUrl, coverItem.type === 'video' ? 'mp4' : 'jpg');
                         try {
                             const unitLabel = `下载 ${completedUnits + 1}/${totalUnits}`;
                             setOverallProgress(0, unitLabel);
@@ -628,11 +616,7 @@
                         for (const item of additionalMediaCandidates) {
                             i += 1;
                             const mediaUrl = item.imageUrl;
-                            let mediaExt = mediaUrl.split("/").pop().split(".").pop();
-                            const tmp = mediaExt.indexOf("?");
-                            if (tmp > 0) {
-                                mediaExt = mediaExt.substring(0, tmp);
-                            }
+                            const mediaExt = getSafeExtensionFromUrl(mediaUrl, item.type === 'video' ? 'mp4' : 'jpg');
                             const unitLabel = `下载 ${completedUnits + 1}/${totalUnits}`;
                             try {
                                 setOverallProgress(0, unitLabel);
@@ -914,20 +898,12 @@
                     // mediaCandidates：该版本下的媒体（图片/视频）
                     const mediaCandidates = authImages.filter(item => item && item.url);
 
-                    // 选择封面：由 coverSaveMode 控制，但始终保证“至少选到一个可用媒体”作为兜底
-                    const coverImageCandidates = mediaCandidates.filter(item => item.type === 'image');
-                    const coverVideoCandidate = mediaCandidates.find(item => item.type === 'video') ?? null;
-                    const coverImageCandidate = coverImageCandidates[0] ?? null;
-                    const coverItem = coverSaveMode === 'video'
-                        ? (coverVideoCandidate ?? coverImageCandidate ?? (mediaCandidates[0] ?? null))
-                        : (coverImageCandidate ?? (mediaCandidates[0] ?? null));
+                    // 按接口顺序取首个媒体作为封面；子目录保存全部图片和视频（包含封面）。
+                    const coverItem = mediaCandidates[0] ?? null;
 
-                    // 是否下载子文件夹内的图片：downloadImages 仅控制 additionalMediaCandidates，不影响封面下载
-                    const additionalMediaCandidates = downloadImages
-                        ? mediaCandidates.filter(item => item && item.type === 'image' && item !== coverItem).slice(0, default_download_pic_num)
-                        : [];
+                    const additionalMediaCandidates = mediaCandidates;
 
-                    // 总进度单位：封面（1）+ 子文件夹内图片（N）+ 两个文本文件（2）
+                    // 总进度单位：封面（1）+ 子文件夹内媒体（N）+ 两个文本文件（2）
                     const totalUnits = (coverItem ? 1 : 0) + additionalMediaCandidates.length + 2;
                     let completedUnits = 0;
                     const setOverallProgress = (unitProgress, text) => {
@@ -960,37 +936,28 @@
                         setOverallProgress(1, unitLabel);
                     };
 
-                    // 封面选择策略由全局变量 coverSaveMode 控制
                     if (coverItem) {
-                        const coverFallbackItems = [
-                            coverItem,
-                            ...mediaCandidates.filter(item => item && item.type === 'image' && item !== coverItem)
-                        ];
                         const coverUrl = coverItem.url;
-                        let coverExt = getSafeExtensionFromUrl(coverUrl, 'jpg');
+                        const coverExt = getSafeExtensionFromUrl(coverUrl, coverItem.type === 'video' ? 'mp4' : 'jpg');
                         try {
                             const unitLabel = `下载 ${completedUnits + 1}/${totalUnits}`;
                             setOverallProgress(0, unitLabel);
                             const fileName = sanitizeFilename(model_name_ver + "." + coverExt);
                             const picHandle = await dirHandle.getFileHandle(fileName, { create: true });
                             let lastCoverError = null;
-                            for (const fallbackItem of coverFallbackItems) {
-                                const fallbackUrl = fallbackItem.url;
-                                const coverUrlCandidates = getCivitaiImageUrlCandidates(fallbackUrl);
-                                console.log('[liblib_helper][civitai] coverUrlCandidates', coverUrlCandidates);
-                                for (const candidateUrl of coverUrlCandidates) {
-                                    try {
-                                        await downloadOne(candidateUrl, coverExt, picHandle, unitLabel);
-                                        lastCoverError = null;
-                                        console.log('[liblib_helper][civitai] coverUrl success', candidateUrl);
-                                        break;
-                                    } catch (error) {
-                                        lastCoverError = error;
-                                        console.warn('[liblib_helper][civitai] coverUrl failed', candidateUrl, error);
-                                    }
-                                }
-                                if (!lastCoverError) {
+                            // 仅重试首个媒体自身的地址，不以后续媒体替换封面。
+                            const coverUrlCandidates = coverItem.type === 'video'
+                                ? [coverUrl]
+                                : getCivitaiImageUrlCandidates(coverUrl);
+                            for (const candidateUrl of coverUrlCandidates) {
+                                try {
+                                    await downloadOne(candidateUrl, coverExt, picHandle, unitLabel);
+                                    lastCoverError = null;
+                                    console.log('[liblib_helper][civitai] coverUrl success', candidateUrl);
                                     break;
+                                } catch (error) {
+                                    lastCoverError = error;
+                                    console.warn('[liblib_helper][civitai] coverUrl failed', candidateUrl, error);
                                 }
                             }
                             if (lastCoverError) {
@@ -1010,11 +977,7 @@
                         for (const item of additionalMediaCandidates) {
                             i += 1;
                             const mediaUrl = item.url;
-                            let mediaExt = mediaUrl.split("/").pop().split(".").pop();
-                            const tmp = mediaExt.indexOf("?");
-                            if (tmp > 0) {
-                                mediaExt = mediaExt.substring(0, tmp);
-                            }
+                            const mediaExt = getSafeExtensionFromUrl(mediaUrl, item.type === 'video' ? 'mp4' : 'jpg');
                             const unitLabel = `下载 ${completedUnits + 1}/${totalUnits}`;
                             try {
                                 setOverallProgress(0, unitLabel);
@@ -2117,70 +2080,9 @@
         dragBar.appendChild(resetPositionButton);
         div1.appendChild(dragBar);
 
-        // 统一生成 radio：用于控制“封面选图/选视频”和“是否下载子文件夹内图片”
-        const createRadio = (groupName, value, labelText, checked, onChange) => {
-            const label = document.createElement('label');
-            label.style.display = 'inline-flex';
-            label.style.alignItems = 'center';
-            label.style.gap = '6px';
-            label.style.color = brandBlue;
-            const input = document.createElement('input');
-            input.type = 'radio';
-            input.name = groupName;
-            input.value = value;
-            input.checked = !!checked;
-            input.style.accentColor = brandBlue;
-            input.addEventListener('change', () => {
-                if (input.checked) onChange(value);
-            });
-            const text = document.createElement('span');
-            text.textContent = labelText;
-            text.style.color = brandBlue;
-            label.appendChild(input);
-            label.appendChild(text);
-            return label;
-        };
-
-        const createControls = (siteKey) => {
-            const controls = document.createElement('div');
-            controls.style.display = 'flex';
-            controls.style.flexWrap = 'wrap';
-            controls.style.gap = '12px';
-            controls.style.alignItems = 'center';
-
-            // 封面单选：影响封面文件取用策略（封面始终会下载）
-            const coverGroup = document.createElement('div');
-            coverGroup.style.display = 'inline-flex';
-            coverGroup.style.gap = '8px';
-            coverGroup.style.alignItems = 'center';
-            const coverTitle = document.createElement('span');
-            coverTitle.textContent = '封面：';
-            coverTitle.style.color = brandBlue;
-            coverGroup.appendChild(coverTitle);
-            coverGroup.appendChild(createRadio(`${siteKey}_cover_mode`, 'image', '图片', coverSaveMode === 'image', (v) => { coverSaveMode = v; }));
-            coverGroup.appendChild(createRadio(`${siteKey}_cover_mode`, 'video', '视频', coverSaveMode === 'video', (v) => { coverSaveMode = v; }));
-
-            // 下载图片单选：仅控制 model_name_ver 子文件夹内的图片下载；不影响封面、不影响文本文件写入
-            const dlGroup = document.createElement('div');
-            dlGroup.style.display = 'inline-flex';
-            dlGroup.style.gap = '8px';
-            dlGroup.style.alignItems = 'center';
-            const dlTitle = document.createElement('span');
-            dlTitle.textContent = '下载图片：';
-            dlTitle.style.color = brandBlue;
-            dlGroup.appendChild(dlTitle);
-            dlGroup.appendChild(createRadio(`${siteKey}_dl_images`, 'yes', '是', downloadImages === true, () => { downloadImages = true; }));
-            dlGroup.appendChild(createRadio(`${siteKey}_dl_images`, 'no', '否', downloadImages === false, () => { downloadImages = false; }));
-
-            controls.appendChild(coverGroup);
-            controls.appendChild(dlGroup);
-            return controls;
-        };
-
         if (site === 'liblib') {
             div1.style.padding = '8px 0';
             div1.style.boxSizing = 'border-box';
-            div1.appendChild(createControls('liblib'));
             const button1 = document.createElement('button');
             button1.type = 'button';
             button1.dataset.helperAction = 'download-liblib';
@@ -2205,7 +2107,6 @@
             div1.style.boxShadow = '0 8px 24px rgba(0, 0, 0, 0.35)';
             div1.style.minWidth = '220px';
             div1.style.maxWidth = '300px';
-            div1.appendChild(createControls('civitai'));
             const button2 = document.createElement('button');
             button2.type = 'button';
             button2.dataset.helperAction = 'download-civitai';
