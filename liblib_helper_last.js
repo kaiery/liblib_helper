@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         liblib|civitai助手-封面+模型信息
 // @namespace    http://tampermonkey.net/
-// @version      3.2.2
+// @version      3.2.3
 // @description  liblib|civitai助手，下载封面+模型信息，支持拖动悬浮面板
 // @author       kaiery
 // @match        https://www.liblib.ai/modelinfo/*
@@ -716,17 +716,9 @@
             modelId = idsFromPage.modelId;
             modelVersionId = idsFromPage.modelVersionId || '';
 
-            // 接口url
-            const url_model = civitaiBaseUrl() + "/api/v1/models/" + modelId;
-
-            // 发送模型信息
-            const resp = await fetch(url_model, {
-                method: 'POST',
-                headers: {
-                    'Content-Type': 'application/json'
-                },
-                body: JSON.stringify({ timestamp: Date.now() })
-            })
+            // Civitai 模型详情接口使用 GET 请求读取模型信息。
+            const modelUrl = `${civitaiBaseUrl()}/api/v1/models/${modelId}`;
+            const resp = await fetch(modelUrl, { method: 'GET' });
             if (!resp.ok) {
                 console.log(`HTTP error! status: ${resp.status}`);
                 alert(`[错误：访问模型信息接口失败] ${resp.status}`);
