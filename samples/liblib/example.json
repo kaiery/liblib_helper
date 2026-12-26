@@ -1,0 +1,62 @@
+{
+    "schemaVersion": 2,
+    "generationId": "00000000-0000-4000-8000-000000001001",
+    "source": "liblib",
+    "modelId": "model-abc",
+    "modelVersionId": "version-xyz",
+    "modelName": "浮光",
+    "modelVersionName": "测试版",
+    "modelFile": null,
+    "triggerWords": [
+        "浮光",
+        "river light"
+    ],
+    "triggerStatus": "present",
+    "examples": [
+        {
+            "imageId": "sample-a",
+            "fileName": "ripples.png",
+            "type": "image",
+            "isCover": true,
+            "mediaStatus": "local",
+            "generationStatus": "available",
+            "prompt": "河面粼粼，晚霞倒影",
+            "negativePrompt": "文字",
+            "sampler": "Euler",
+            "scheduler": null,
+            "cfgScale": 4.5,
+            "steps": 20,
+            "width": 768,
+            "height": 1024,
+            "seed": "9007199254740993",
+            "model": null,
+            "resources": [],
+            "extra": {
+                "tiling": false
+            }
+        },
+        {
+            "imageId": null,
+            "fileName": "reflections.mp4",
+            "type": "video",
+            "isCover": false,
+            "mediaStatus": "local",
+            "generationStatus": "available",
+            "prompt": "细碎的光点缓缓飘散",
+            "negativePrompt": null,
+            "sampler": null,
+            "scheduler": null,
+            "cfgScale": null,
+            "steps": null,
+            "width": null,
+            "height": null,
+            "seed": null,
+            "model": null,
+            "resources": [],
+            "extra": {
+                "fps": 24,
+                "frames": 96
+            }
+        }
+    ]
+}

@@ -1,0 +1,51 @@
+{
+    "schemaVersion": 2,
+    "generationId": "00000000-0000-4000-8000-000000001001",
+    "source": "liblib",
+    "modelId": "model-abc",
+    "modelVersionId": "version-xyz",
+    "modelName": "浮光",
+    "modelVersionName": "测试版",
+    "modelFile": null,
+    "triggerWords": [
+        "浮光",
+        "river light"
+    ],
+    "triggerStatus": "present",
+    "sourceFile": null,
+    "modelType": "Lora",
+    "baseModel": "Krea-2/lora",
+    "modelUrl": "https://www.liblib.ai/modelinfo/model-abc?versionUuid=version-xyz",
+    "author": {
+        "name": null,
+        "url": null
+    },
+    "tags": [
+        "水面",
+        "晚霞"
+    ],
+    "recommendedWeight": 0.65,
+    "weightCandidates": [],
+    "fileSize": null,
+    "hashes": {},
+    "cover": {
+        "imageId": "sample-a",
+        "fileName": "浮光_测试版.png",
+        "mediaFileName": "ripples.png"
+    },
+    "description": {
+        "modelHtml": "<p>水面反光练习。</p><blockquote>保留明暗交界处的细节。</blockquote>",
+        "versionHtml": "<p>本版适合<span style=\"color: #225588\">傍晚的水面</span>。</p><p><a href=\"/guide\">查看使用说明</a></p>",
+        "markdownFile": "model.md",
+        "source": "api"
+    },
+    "publishedAt": null,
+    "updatedAt": null,
+    "downloadedAt": "2026-12-26T00:00:00.000Z",
+    "sourceExtra": {
+        "uuid": "model-abc",
+        "versionUuid": "version-xyz",
+        "buildId": "example-build",
+        "webid": "mock-webid"
+    }
+}

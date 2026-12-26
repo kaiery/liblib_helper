@@ -1,0 +1,65 @@
+{
+    "schemaVersion": 2,
+    "generationId": "00000000-0000-4000-8000-000000000001",
+    "source": "civitai",
+    "modelId": "1",
+    "modelVersionId": "12",
+    "modelName": "晨雾手记",
+    "modelVersionName": "v1.0 Krea2",
+    "modelFile": "morning.mist.v1.safetensors",
+    "triggerWords": [
+        "c2n0n"
+    ],
+    "triggerStatus": "present",
+    "examples": [
+        {
+            "imageId": "101",
+            "fileName": "101.jpeg",
+            "type": "image",
+            "isCover": true,
+            "mediaStatus": "local",
+            "generationStatus": "available",
+            "prompt": "晨雾，山谷里的一座石桥\n远处的松树，柔和的逆光",
+            "negativePrompt": "过曝，文字",
+            "sampler": "Euler",
+            "scheduler": "normal",
+            "cfgScale": 0,
+            "steps": 24,
+            "width": 960,
+            "height": 640,
+            "seed": "18446744073709551615",
+            "model": "示例基础模型",
+            "resources": [
+                {
+                    "modelVersionId": "12",
+                    "type": "LORA",
+                    "name": "晨雾手记",
+                    "weight": 0.7
+                }
+            ],
+            "extra": {
+                "clipSkip": 1
+            }
+        },
+        {
+            "imageId": "102",
+            "fileName": "102.mp4",
+            "type": "video",
+            "isCover": false,
+            "mediaStatus": "local",
+            "generationStatus": "absent",
+            "prompt": null,
+            "negativePrompt": null,
+            "sampler": null,
+            "scheduler": null,
+            "cfgScale": null,
+            "steps": null,
+            "width": 1280,
+            "height": 720,
+            "seed": null,
+            "model": null,
+            "resources": [],
+            "extra": {}
+        }
+    ]
+}

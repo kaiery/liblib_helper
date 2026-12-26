@@ -1,0 +1,60 @@
+{
+    "schemaVersion": 2,
+    "generationId": "00000000-0000-4000-8000-000000000001",
+    "source": "civitai",
+    "modelId": "1",
+    "modelVersionId": "12",
+    "modelName": "晨雾手记",
+    "modelVersionName": "v1.0 Krea2",
+    "modelFile": "morning.mist.v1.safetensors",
+    "triggerWords": [
+        "c2n0n"
+    ],
+    "triggerStatus": "present",
+    "sourceFile": "morning.mist.v1.safetensors",
+    "modelType": "LORA",
+    "baseModel": "Krea2",
+    "modelUrl": "https://civitai.red/models/1/short-slug?modelVersionId=12",
+    "author": {
+        "name": "sample-artist",
+        "url": "https://civitai.red/user/sample-artist"
+    },
+    "tags": [
+        "雾景",
+        "自然光"
+    ],
+    "recommendedWeight": null,
+    "weightCandidates": [
+        {
+            "min": 0.6,
+            "max": 0.8,
+            "source": "versionDescription",
+            "versionConfirmed": true
+        }
+    ],
+    "fileSize": 12345678,
+    "hashes": {
+        "AutoV2": "A1B2C3D4E5"
+    },
+    "cover": {
+        "imageId": "101",
+        "fileName": "morning.mist.v1.jpeg",
+        "mediaFileName": "101.jpeg"
+    },
+    "description": {
+        "modelHtml": "<p>用于表现清晨的雾气、远山和低对比度光线。</p><ul><li>保留近景的树枝。</li><li>远景留白。</li></ul>",
+        "versionHtml": "<p><strong>用法</strong> <a href=\"/guide\">指南</a></p><p>建议权重：0.6 至 0.8</p>",
+        "markdownFile": "model.md",
+        "source": "mixed"
+    },
+    "publishedAt": "2026-12-01T09:00:00+08:00",
+    "updatedAt": "2026-12-03T10:00:00+08:00",
+    "downloadedAt": "2026-12-26T00:00:00.000Z",
+    "sourceExtra": {
+        "fileId": "18",
+        "descriptionSources": {
+            "model": "api",
+            "version": "dom"
+        }
+    }
+}
