@@ -1,8 +1,8 @@
 // ==UserScript==
-// @name         liblib|civitai助手-封面+模型信息
+// @name         civitai|liblib助手-封面+模型信息
 // @namespace    http://tampermonkey.net/
 // @version      4.0.1-2026.12.26
-// @description  Liblib 与 Civitai 模型资料 V2，保存封面、示例、生成参数、Markdown 与兼容 TXT，支持拖动悬浮面板
+// @description  Civitai 模型资料 V2，保存封面、示例、生成参数、Markdown 与兼容 TXT，支持拖动悬浮面板
 // @author       kaiery
 // @match        https://www.liblib.ai/modelinfo/*
 // @match        https://www.liblib.art/modelinfo/*
