@@ -3,7 +3,7 @@ import { runInNewContext } from 'node:vm';
 import { webcrypto } from 'node:crypto';
 import assert from 'node:assert/strict';
 
-const userscript = readFileSync(new URL('../liblib_helper_last.js', import.meta.url), 'utf8');
+const userscript = readFileSync(new URL('../civitai_helper_last.js', import.meta.url), 'utf8');
 const notFound = () => new DOMException('absent', 'NotFoundError');
 export const noPermission = () => new DOMException('denied', 'NotAllowedError');
 export const names = ['model.md', 'example.json', 'model.json'];
@@ -230,7 +230,7 @@ export function browser(options = {}) {
     };
     // 端到端测试直接运行原始 IIFE。只有纯函数的边界测试在内存中增加只读引用。
     const script = options.unit ? userscript.replace(/\}\)\(\);\s*$/, 'globalThis.unit = { triggers, descriptionPart, validateGroup, parseResponse, generation, weightCandidates, validName, mediaId, identifier }; })();') : userscript;
-    runInNewContext(script, context, { filename: 'liblib_helper_last.js' });
+    runInNewContext(script, context, { filename: 'civitai_helper_last.js' });
     function frame() {
         const pending = callbacks.splice(0);
         for (const callback of pending) callback?.();
