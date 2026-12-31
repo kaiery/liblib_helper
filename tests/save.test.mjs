@@ -135,7 +135,7 @@ test('T02 Liblib 仅 UUID、无介绍、无本地权重；同对象参数、缺�
     assert.equal(rows[4].fileName, null);
     assert.match(dir.text('浮光.txt'), /uuid: model-abc\nbuildId: example-build\nwebid: mock-webid\ntriggerWord: 触发词：云 海,Cloud/);
     assert.equal(dir.text('example.txt'), '触发词：云 海,Cloud\n\n中文\n提示词\n\n同一对象\n\n没有地址\n\n');
-    assert.match(b.status(), /部分资料缺失[\s\S]*missing/);
+    assert.match(b.status(), /^文件下载不完整（缺 1 个文件）[\s\S]*missing.*缺少下载地址/);
 });
 
 test('T02 Liblib 数字选项卡核对 UUID，版本原名和原文件名独立保存，切页不串正文', async () => {
@@ -168,6 +168,7 @@ test('T03 正式触发词分隔、占位语、大小写、不拆数组短语，�
     for (const [value, status, words] of cases) {
         const b = browser({ model: civitai({ trainedWords: value }) });
         await b.save();
+        assert.deepEqual(b.alerts, ['保存完整成功']);
         const { model, dir } = read(b);
         assert.equal(model.triggerStatus, status);
         assert.deepEqual(model.triggerWords, words);
@@ -196,7 +197,8 @@ test('T03 篡改一份暂存文件后拒绝发布，unknown 不冲掉旧词，�
     root.state.hook = null;
     const lost = browser({ root, model: civitai({ trainedWords: null }) });
     await lost.save();
-    assert.match(lost.status(), /沿用旧词/);
+    assert.match(lost.status(), /^保存完整成功/);
+    assert.doesNotMatch(lost.status(), /触发词|旧词/);
     assert.deepEqual(read(lost).model.triggerWords, ['c2n0n']);
     const empty = browser({ root, model: civitai({ trainedWords: [] }) });
     await empty.save();
@@ -237,7 +239,8 @@ test('T04 十个媒体 110→101 逆序返回，每项独立；切页后重试�
         assert.equal(row.mediaStatus, 'local');
         assert.equal(row.fileName, id + '.jpeg');
     }
-    assert.match(b.status(), /部分资料缺失[\s\S]*103[\s\S]*503/);
+    assert.match(b.status(), /^1 个示例的生成参数读取失败[\s\S]*103.*503/);
+    assert.doesNotMatch(b.status(), /文件下载不完整/);
     const oldTxt = dir.text('example.txt');
     const oldDownloadCount = b.media.length;
     b.location.href = 'https://civitai.com/models/9?modelVersionId=191';
@@ -326,7 +329,7 @@ test('T05 重复封面只计一条、视频分片、重名消歧、下载失败�
     assert.equal(rows[3].prompt, 'prompt-104');
     assert.equal(root.text('demo.v1.jpeg'), '用户封面');
     assert.equal(dir.text('same.jpeg'), '用户媒体');
-    assert.match(b.status(), /104.*下载失败/);
+    assert.match(b.status(), /^文件下载不完整（缺 1 个文件）[\s\S]*示例图片（ID 104）.*下载失败/);
     assert.doesNotMatch(JSON.stringify([b.alerts, b.logs, dir.group()]), /PRIVATE/);
     assert.equal(dir.get('fail.jpg'), undefined);
     const before = b.media.length;
@@ -335,6 +338,29 @@ test('T05 重复封面只计一条、视频分片、重名消歧、下载失败�
     assert.equal(read(b).rows[3].mediaStatus, 'local');
     assert.equal(b.media.length, before + 1);
     assert.deepEqual(b.parameterIds, ['101', '102', '103', '104']);
+});
+
+test('T05 无触发词时只报告未下载的封面和示例，重试后按实际文件更新提示', async () => {
+    const b = browser({ source: 'liblib', model: liblib({ triggerWord: null,
+        imageGroup: { images: [{ id: 7, imageUrl: 'https://media.example.org/7.jpeg' }] }
+    }) });
+    let coverOnly = false;
+    b.root.state.hook = ({ op, dir, name }) => {
+        if (op === 'create' && name.endsWith('.jpeg') && (!coverOnly || dir === b.root)) {
+            throw new DOMException('denied', 'NotAllowedError');
+        }
+    };
+    await b.save();
+    assert.match(b.status(), /^文件下载不完整（缺 2 个文件）\n外部封面下载失败.*ID 7.*\n示例图片（ID 7）.*下载失败/);
+    coverOnly = true;
+    await b.retry.click();
+    assert.match(b.status(), /^文件下载不完整（缺 1 个文件）\n外部封面下载失败/);
+    assert.equal(read(b, '浮光_测试版').rows[0].mediaStatus, 'local');
+    b.root.state.hook = null;
+    await b.retry.click();
+    assert.match(b.status(), /^保存完整成功/);
+    assert.doesNotMatch(b.alerts.join('\n'), /触发词|旧词/);
+    assert.equal(b.retry.hidden, true);
 });
 
 test('T05 封面自身的备用地址，绝不拿第二张代替；重复运行不添加重复记录', async () => {
@@ -456,7 +482,7 @@ test('T05 过滤伪成功的 HTML、错误媒体类型与长度，Liblib 视频�
     assert.equal(rows[0].type, 'video');
     assert.ok(!b.media.some(args => args.url.includes('thumbnail')));
     assert.ok(rows.slice(1).every(row => row.mediaStatus === 'failed' && row.fileName === null));
-    assert.match(b.status(), /部分资料缺失/);
+    assert.match(b.status(), /^文件下载不完整（缺 3 个文件）/);
 });
 
 test('H-04 双平台悬浮面板可移动、复位，保存时有进度且操作完成后解除禁用', async () => {

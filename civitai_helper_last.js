@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         civitai|liblib助手-封面+模型信息
 // @namespace    http://tampermonkey.net/
-// @version      4.0.1-2026.12.26
+// @version      4.0.2-2026.12.31
 // @description  Civitai 模型资料 V2，保存封面、示例、生成参数、Markdown 与兼容 TXT，支持拖动悬浮面板
 // @author       kaiery
 // @match        https://www.liblib.ai/modelinfo/*
@@ -847,7 +847,6 @@
             ? page.origin + '/user/' + encodeURIComponent(account.username) : null);
         const tags = Array.isArray(model.tags) ? model.tags.map(t => displayText(t?.name || t)).filter(Boolean) : [];
         const words = triggers(civitai ? ver.trainedWords : ver.triggerWord);
-        if (words.triggerStatus === 'unknown') job.warn('版本触发词未能确认，可重新采集');
         function getPart(item, key) {
             const html = str(item.descriptionHtml) || str(item.description) || str(item[key + 'Description']) || str(item.intro);
             const plain = str(item.descriptionText);
@@ -997,7 +996,8 @@
     }
 
     function mediaLabel(row) {
-        return '媒体 ' + (row.record.imageId ?? 'ID 未知');
+        const type = row.record.type === 'video' ? '示例视频' : '示例图片';
+        return type + (row.record.imageId ? '（ID ' + row.record.imageId + '）' : '（ID 未知）');
     }
 
     async function readGeneration(target, row, job) {
@@ -1233,7 +1233,6 @@
             if (common.triggerStatus === 'unknown' && old.triggerStatus !== 'unknown') {
                 common.triggerWords = old.triggerWords;
                 common.triggerStatus = old.triggerStatus;
-                job.warn('版本触发词读取不确定，已沿用旧词及状态');
             }
             if (!common.modelVersionName && old.modelVersionName) {
                 common.modelVersionName = old.modelVersionName;
@@ -1619,7 +1618,7 @@
                 } catch (error) {
                     checkCancelled(job.signal);
                     row.coverFailed = true;
-                    job.warn(label + ' · 外部封面 · ' + reason(error));
+                    job.warn('外部封面下载失败 · ' + label + ' · ' + reason(error));
                 }
                 job.advance('封面');
             }
@@ -1640,7 +1639,7 @@
             } else {
                 record.mediaStatus = 'missing';
                 record.fileName = null;
-                job.warn(label + ' · 缺少可用地址，可重新采集');
+                job.warn(label + ' · 缺少下载地址，请重新采集');
             }
             examples.push(mergeGeneration({ ...record }, old, job));
             job.advance('媒体');
@@ -1716,7 +1715,7 @@
                 await writeStream(created, stream => stream.write(new TextEncoder().encode(text)));
                 requireValue(await readText(dir, name) === text, '回读不一致');
             } catch (error) {
-                job.warn('兼容 TXT · ' + name + ' · ' + reason(error));
+                job.warn('兼容 TXT 保存失败 · ' + name + ' · ' + reason(error));
             }
         }
     }
@@ -1767,6 +1766,17 @@
         return result;
     }
 
+    function saveTitle(rows, warnings) {
+        // 外部封面和示例是两个独立文件，重试后只统计仍未保存的文件。
+        const missingFiles = rows.filter(row => row.coverFailed).length +
+            rows.filter(row => row.record.mediaStatus !== 'local').length;
+        const missingParams = rows.filter(row => row.problem).length;
+        const issues = [];
+        if (missingFiles) issues.push('文件下载不完整（缺 ' + missingFiles + ' 个文件）');
+        if (missingParams) issues.push(missingParams + ' 个示例的生成参数读取失败');
+        return issues.join('，') || (warnings.size ? '保存完成' : '保存完整成功');
+    }
+
     async function startSave(source, button, controls = {}, retry = null) {
         const progress = createButtonProgressController(button);
         const controller = new AbortController();
@@ -1809,7 +1819,7 @@
                 controls.retry.onclick = () => startSave(source, button, controls, { target, root, compat: job.compat, collectionWarnings });
                 job.info('可点击“重试失败项”补齐本次任务');
             }
-            title = warnings.size ? '保存完成，部分资料缺失或沿用旧值' : '保存完整成功';
+            title = saveTitle(target.rows, warnings);
         } catch (error) {
             title = error?.name === 'AbortError' ? '保存已取消' : '保存失败';
             warnings.add(job.stage + ' · ' + reason(error));

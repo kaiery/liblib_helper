@@ -373,13 +373,15 @@ test('H-04 后续采集只缺部分旧字段时保留精确值和扩展参数，
     }
 });
 
-test('H-04 重试成功仍提示首次采集缺失的版本触发词', async () => {
+test('H-04 缺少版本触发词时只提示参数读取失败，重试成功后恢复正常提示', async () => {
     let tries = 0;
     const b = browser({ model: civitai({ images: [image(109)], trainedWords: null }),
         generation(id) { return tries++ ? trpc({ id, meta: { prompt: '补到参数' } }) : response({}, 504); } });
     await b.save();
+    assert.match(b.status(), /^1 个示例的生成参数读取失败[\s\S]*109.*504/);
     await b.retry.click();
-    assert.match(b.status(), /部分资料缺失[\s\S]*触发词未能确认/);
+    assert.match(b.status(), /^保存完整成功/);
+    assert.doesNotMatch(b.alerts.join('\n'), /触发词|旧词|文件下载不完整/);
     assert.doesNotMatch(b.status(), /504/);
     assert.equal(b.root.get(folder).json('example.json').examples[0].prompt, '补到参数');
 });
