@@ -1,8 +1,8 @@
 // ==UserScript==
 // @name         civitai|liblib助手-封面+模型信息
 // @namespace    http://tampermonkey.net/
-// @version      4.0.2-2026.12.31
-// @description  Civitai 模型资料 V2，保存封面、示例、生成参数、Markdown 与兼容 TXT，支持拖动悬浮面板
+// @version      4.0.3.20261231
+// @description  【已停止维护】保存 Civitai、Liblib 模型封面、示例与生成参数。推荐使用 Civitai Helper Pro，面板提供可关闭的安装提示。
 // @author       kaiery
 // @match        https://www.liblib.ai/modelinfo/*
 // @match        https://www.liblib.art/modelinfo/*
@@ -2460,6 +2460,64 @@
     // ---------------------------------------------------------------
     // 创建按钮
     // ---------------------------------------------------------------
+    // 保持原脚本身份和授权范围。停更通知仅在当前站点记录关闭偏好。
+    function createRetirementNotice() {
+        const key = 'kaiery-retired-helper-v1';
+        try {
+            if (localStorage.getItem(key) === '1') return null;
+        } catch (_) { /* 禁用存储时仍可单次关闭 */ }
+
+        const notice = document.createElement('div');
+        notice.dataset.retiredScript = 'helper';
+        notice.style.cssText = 'box-sizing:border-box;padding:10px 12px;background:#202732;color:#edf2fa;border:1px solid #465469;border-radius:8px;font:13px/1.55 system-ui,sans-serif;text-align:left;white-space:normal';
+        const close = document.createElement('button');
+        close.type = 'button';
+        close.title = '本页关闭';
+        close.textContent = '×';
+        close.style.cssText = 'float:right;margin:-3px -5px 0 4px;padding:0 5px;background:transparent;color:#ced8e5;border:0;cursor:pointer;font:20px/1.1 system-ui';
+        close.onclick = () => notice.remove();
+        notice.appendChild(close);
+
+        const title = document.createElement('strong');
+        title.textContent = '旧版 Helper 已停止维护';
+        title.style.color = '#ffd58a';
+        notice.appendChild(title);
+        const message = document.createElement('div');
+        message.textContent = '现有功能仍可使用，后续更新请使用 Civitai Helper Pro。安装后请停用本脚本。';
+        message.style.margin = '5px 0 8px';
+        notice.appendChild(message);
+
+        const link = document.createElement('a');
+        link.href = 'https://greasyfork.org/scripts/614024-civitai-helper-pro';
+        link.target = '_blank';
+        link.rel = 'noopener noreferrer';
+        link.textContent = '前往安装 Pro ↗';
+        link.style.cssText = 'display:inline-block;color:#90caf9;font-weight:600;text-decoration:underline;margin-right:12px';
+        notice.appendChild(link);
+        const label = document.createElement('label');
+        label.style.cssText = 'display:inline-flex;align-items:center;gap:4px;color:#d0dae6;font-size:12px;cursor:pointer';
+        const mute = document.createElement('input');
+        mute.type = 'checkbox';
+        mute.dataset.muteNotice = 'true';
+        mute.style.margin = '0';
+        const caption = document.createElement('span');
+        caption.textContent = '不再提示';
+        mute.onchange = () => {
+            if (!mute.checked) return;
+            try {
+                localStorage.setItem(key, '1');
+                notice.remove();
+            } catch (_) {
+                mute.checked = false;
+                caption.textContent = '无法保存偏好，请点 × 关闭';
+            }
+        };
+        label.appendChild(mute);
+        label.appendChild(caption);
+        notice.appendChild(label);
+        return notice;
+    }
+
     function createButtons(site) {
         // 统一创建控制面板。liblib 走原地插入，Civitai 走浮层模式。
         const div1 = document.createElement('div');
@@ -2519,6 +2577,8 @@
         dragBar.appendChild(dragHandle);
         dragBar.appendChild(resetPositionButton);
         div1.appendChild(dragBar);
+        const notice = createRetirementNotice();
+        if (notice) div1.appendChild(notice);
 
         const controls = {
             compat: document.createElement('input'), cancel: document.createElement('button'),
@@ -2601,15 +2661,29 @@
     // ---------------------------------------------------------------
     function createObserver(site, div1) {
         let scheduled = false;
+        let retired = false;
+
+        // Pro 和旧版可能以任意顺序加载。只移除旧面板，Liblib 的占位块仍由 Pro 使用。
+        function yieldToPro() {
+            if (!retired && document.getElementById('kaiery-civitai-helper-pro-panel')) {
+                retired = true;
+                observer.disconnect();
+                window.removeEventListener('resize', scheduleInsert);
+                window.removeEventListener('scroll', scheduleInsert);
+                div1.remove();
+            }
+            return retired;
+        }
 
         // 页面频繁重渲染时，重复执行“挂载 + 修复交互 + 重算位置”。
         const healPanel = () => {
+            if (yieldToPro()) return;
             ensurePanelInteractive(div1);
             tryInsertButtons(site, div1);
         };
 
         const scheduleInsert = () => {
-            if (scheduled) {
+            if (scheduled || yieldToPro()) {
                 return;
             }
             scheduled = true;
@@ -2644,6 +2718,7 @@
     // ---------------------------------------------------------------
     (function () {
         const site = currentSite();
+        if (document.getElementById('kaiery-civitai-helper-pro-panel')) return;
         const buttonsDiv = createButtons(site);
 
         if (site === 'liblib' || site === 'civitai') {

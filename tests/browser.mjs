@@ -244,7 +244,7 @@ export function browser(options = {}) {
     const save = elements.find(el => el.dataset.helperAction === 'download-' + source);
     const retry = elements.find(el => el.textContent === '重试失败项');
     const cancel = elements.find(el => el.textContent === '取消保存');
-    const compat = elements.find(el => el.type === 'checkbox');
+    const compat = elements.find(el => el.type === 'checkbox' && !el.dataset.muteNotice);
     assert(save && retry && cancel && compat, '面板必须包含全部操作');
     if (options.compat === false) compat.checked = false;
     return { root, alerts, requests, media, logs, parameterIds, save: () => save.click(), retry, cancel, compat,
