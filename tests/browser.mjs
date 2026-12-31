@@ -3,7 +3,8 @@ import { runInNewContext } from 'node:vm';
 import { webcrypto } from 'node:crypto';
 import assert from 'node:assert/strict';
 
-const userscript = readFileSync(new URL('../civitai_helper_last.js', import.meta.url), 'utf8');
+const scriptName = process.env.HELPER_EDITION === 'classic' ? 'civitai_helper_last.js' : 'civitai_helper_pro_last.js';
+const userscript = readFileSync(new URL('../' + scriptName, import.meta.url), 'utf8');
 const notFound = () => new DOMException('absent', 'NotFoundError');
 export const noPermission = () => new DOMException('denied', 'NotAllowedError');
 export const names = ['model.md', 'example.json', 'model.json'];
@@ -74,7 +75,7 @@ export class Directory {
     }
 }
 
-class Element {
+export class Element {
     constructor(tag, config = {}) {
         Object.assign(this, {
             tag, textContent: '', innerHTML: '', style: { setProperty(k, v) { this[k] = v; } },
@@ -146,7 +147,7 @@ export function browser(options = {}) {
     const comment = new Element('div', { innerHTML: '<p>评论不应保存</p>', className: 'UserComments' });
     const nextData = options.next || { query: { uuid: 'model-abc' }, buildId: 'example-build', props: { webid: 'mock-webid' } };
     const document = {
-        body, documentElement: new Element('html'),
+        body, documentElement: new Element('html'), addEventListener() {}, createElementNS: (_, tag) => new Element(tag),
         createElement: tag => new Element(tag), createTextNode: textContent => new Element('#text', { textContent }),
         getElementById(id) {
             if (id === '__NEXT_DATA__') return { textContent: JSON.stringify(nextData) };
@@ -213,6 +214,7 @@ export function browser(options = {}) {
     const callbacks = [];
     const context = {
         document, window: win, navigator: options.navigator || {}, URL, DOMException, AbortController, TextEncoder, TextDecoder,
+        localStorage: { getItem() { return null; }, setItem() {}, removeItem() {} },
         console: { log: (...args) => logs.push(args), warn: (...args) => logs.push(args), error: (...args) => logs.push(args) },
         alert: message => alerts.push(message), fetch, GM_xmlhttpRequest: gm,
         MutationObserver: class { observe() {} },
@@ -229,8 +231,10 @@ export function browser(options = {}) {
         }
     };
     // 端到端测试直接运行原始 IIFE。只有纯函数的边界测试在内存中增加只读引用。
-    const script = options.unit ? userscript.replace(/\}\)\(\);\s*$/, 'globalThis.unit = { triggers, descriptionPart, validateGroup, parseResponse, generation, weightCandidates, validName, mediaId, identifier }; })();') : userscript;
-    runInNewContext(script, context, { filename: 'civitai_helper_last.js' });
+    options.beforeStart?.(context);
+    const sourceCode = options.proScript || userscript;
+    const script = options.unit ? sourceCode.replace(/\}\)\(\);\s*$/, 'globalThis.unit = { triggers, descriptionPart, validateGroup, parseResponse, generation, weightCandidates, validName, mediaId, identifier }; })();') : sourceCode;
+    runInNewContext(script, context, { filename: options.proScript ? 'civitai_helper_pro_last.js' : scriptName });
     function frame() {
         const pending = callbacks.splice(0);
         for (const callback of pending) callback?.();

@@ -505,7 +505,7 @@ test('H-04 双平台悬浮面板可移动、复位，保存时有进度且操作
         assert.equal(panel.dataset.helperPositionMode, 'auto');
         await b.save();
         assert.equal(b.saveButton.disabled, false);
-        assert.equal(b.saveButton.textContent, '下载封面+生成信息');
+        assert.equal(b.saveButton.textContent, process.env.HELPER_EDITION === 'classic' ? '下载封面+生成信息' : '保存模型信息');
         assert.equal(b.compat.disabled, false);
         assert.equal(b.cancel.hidden, true);
     }
