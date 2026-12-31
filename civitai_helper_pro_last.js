@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Civitai Helper Pro
 // @namespace    https://github.com/kaiery/liblib_helper/pro
-// @version      1.1.1
+// @version      1.1.1.20261231
 // @description  Civitai 图片与视频快捷收藏、生成参数和记录管理，Civitai / Liblib 模型资料 V2
 // @author       kaiery
 // @homepageURL  https://github.com/kaiery/liblib_helper
