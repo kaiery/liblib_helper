@@ -110,6 +110,48 @@ async function testModelFeedback(page) {
     await receipt.waitFor({ state: 'hidden' });
 }
 
+// 模型介绍内有其他模型的下载链接，评论链接可能仍显示前一个版本。
+async function testMossVersion(page) {
+    await page.evaluate(() => {
+        document.body.insertAdjacentHTML('afterbegin',
+            '<a rel="ugc" href="/api/download/models/3407259">GGUF</a>' +
+            '<div class="mantine-Spoiler-content"><a href="/api/download/models/3407259">相关资料</a></div>' +
+            '<div style="display:none"><a href="/api/download/models/3537627">旧版</a></div>' +
+            '<a href="/models/3007993/reviews?modelVersionId=3537627">评论</a>' +
+            '<a class="mantine-Button-root" data-block="true" href="/api/download/models/3436921">Download</a>');
+        window.showDirectoryPicker = () => navigator.storage.getDirectory();
+        const files = ['int8c', 'fp8', 'edit', 'w6a8', 'bf16'].map((type, index) => ({
+            id: [3334156, 3334155, 3334057, 3334215, 3334093][index],
+            name: index === 2 ? 'edit.json' : 'Fineview-REDMOSSv3-' + type + '-ComfyMCP.safetensors'
+        }));
+        window.fetch = async () => Response.json({ id: 3007993, name: 'FineView', modelVersions: [
+            { id: 3537627, name: 'MOSS 6 TURBO', files: [], images: [] },
+            { id: 3436921, name: 'MOSS 3 DEEPSICK', files, images: [] }
+        ] });
+    });
+    await page.locator('[data-helper-action="download-civitai"]').click();
+    await page.getByRole('heading', { name: /MOSS 3 DEEPSICK/ }).waitFor();
+    assert.equal(await page.getByRole('radio').count(), 5);
+    await page.getByRole('radio', { name: /fp8/ }).check();
+    await page.getByRole('button', { name: '确定', exact: true }).click();
+    await page.locator('.chp-receipt').waitFor();
+    assert.equal(await page.locator('.chp-version').getAttribute('title'), 'MOSS 3 DEEPSICK');
+    const model = await page.evaluate(async () => {
+        const root = await navigator.storage.getDirectory();
+        const dir = await root.getDirectoryHandle('Fineview-REDMOSSv3-fp8-ComfyMCP');
+        const file = await dir.getFileHandle('model.json');
+        return JSON.parse(await (await file.getFile()).text());
+    });
+    assert.equal(model.modelVersionId, '3436921');
+    assert.equal(model.modelUrl, page.url());
+    // 没有主下载按钮时，正文直链、CSS 隐藏的下载入口和旧评论也不能覆盖地址栏。
+    await page.locator('a[data-block="true"]').evaluate(link => link.remove());
+    await page.locator('[data-helper-action="download-civitai"]').click();
+    await page.getByRole('heading', { name: /MOSS 3 DEEPSICK/ }).waitFor();
+    await page.getByRole('button', { name: '取消', exact: true }).click();
+    assert.equal(await page.locator('.chp-version').getAttribute('title'), 'MOSS 3 DEEPSICK');
+}
+
 async function testLiblibFeedback(page) {
     await page.evaluate(() => {
         const data = document.createElement('script');
@@ -370,6 +412,9 @@ async function testLiblibFeedback(page) {
         await detail.press('Enter');
         await page.locator('.chp-detail-badge[data-state=SAVED]').waitFor();
         assert.equal(await page.evaluate(() => calls[1]), 'https://image.civitai.com/portrait/original=true/147040060.jpeg');
+        await page.goto('https://civitai.red/models/3007993/fineview-or-moss6-16bit?modelVersionId=3436921');
+        await inject();
+        await testMossVersion(page);
         await page.goto('https://civitai.red/models/10/demo?modelVersionId=101');
         await inject();
         await testModelFeedback(page);

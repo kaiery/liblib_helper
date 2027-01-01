@@ -44,7 +44,32 @@ test('Civitai 当前下载入口和 API 核实的版本优先于地址栏残留�
     const conflict = browser({ ...options, links: [...options.links, '/api/download/models/11'] });
     await conflict.save();
     assert.match(conflict.status(), /保存失败/);
+    if (process.env.HELPER_EDITION !== 'classic') assert.match(conflict.status(), /下载按钮指向多个版本（12、11）/);
+    assert.equal(conflict.requests.length, 0);
     assert.equal(conflict.root.entries.size, 0);
+});
+
+test('Pro 的旧评论链接不覆盖下载按钮或明确的地址栏版本', { skip: process.env.HELPER_EDITION === 'classic' }, async () => {
+    const model = civitai();
+    model.modelVersions.unshift({ id: 11, modelId: 1, name: '旧版', files: [] });
+    const reviews = ['/models/1/reviews?modelVersionId=11', '/models/1/reviews?modelVersionId=12'];
+    const expected = red + 'active?modelVersionId=12';
+    await saved({ model, page: expected, links: reviews }, expected);
+    await saved({ model, page: red + 'active?modelVersionId=11', links: [
+        ...reviews, '/api/download/models/12?type=Model', '/api/download/models/12?type=Workflow'
+    ] }, expected);
+    for (const options of [
+        { page: red, links: reviews },
+        { page: expected + '&modelVersionId=11' },
+        { page: red + '?modelVersionId=PRIVATE' }
+    ]) {
+        const b = browser({ ...options, model });
+        await b.save();
+        assert.match(b.status(), /保存失败/);
+        assert.doesNotMatch(b.status(), /PRIVATE/);
+        assert.equal(b.root.entries.size, 0);
+        assert.equal(b.requests.length, 0);
+    }
 });
 
 test('Civitai 清除追踪、签名、锚点和重复版本参数，图片、封面、视频共用干净的 Referer', async () => {

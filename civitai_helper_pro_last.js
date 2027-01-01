@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Civitai Helper Pro
 // @namespace    https://github.com/kaiery/liblib_helper/pro
-// @version      1.1.4.20270101
+// @version      1.1.5.20270101
 // @description  Civitai 图片与视频快捷收藏、生成参数和记录管理，Civitai / Liblib 模型资料 V2
 // @author       kaiery
 // @homepageURL  https://github.com/kaiery/liblib_helper
@@ -698,33 +698,36 @@
     function getCivitaiIdsFromPage(url) {
         const modelId = url.pathname.match(/^\/models\/(\d+)(?:\/|$)/)?.[1];
         requireValue(modelId && isCivitaiOrigin(url), '无法确认当前模型');
-        const hints = new Set();
-        let hasDownload = false;
+        const primary = new Set(), downloads = new Set(), reviews = new Set();
         for (const link of document.querySelectorAll('a[href*="/api/download/models/"], a[href*="/reviews?"]')) {
             const href = link.getAttribute('href');
-            if (!href || link.closest('[class*="recommend" i], [class*="comment" i], [class*="RenderHtml_htmlRenderer"], [hidden], [aria-hidden="true"]')) continue;
-            const target = new URL(href, url);
+            // 作者正文可包含其他模型的直链，旧版面板也可能只用 CSS 隐藏。
+            if (!href || link.closest('a[rel~="ugc" i], .mantine-Spoiler-content, [class*="RenderHtml_htmlRenderer"], ' +
+                '[class*="recommend" i], [class*="comment" i], [hidden], [inert], [aria-hidden="true"]')) continue;
+            let target;
+            try { target = new URL(href, url); } catch (_) { continue; }
             if (target.origin !== url.origin) continue;
             const download = target.pathname.match(/^\/api\/download\/models\/(\d+)\/?$/);
+            if (link.checkVisibility?.({ visibilityProperty: true }) === false) continue;
             if (download) {
-                hints.add(download[1]);
-                hasDownload = true;
+                downloads.add(download[1]);
+                if (link.matches?.('.mantine-Button-root[data-block="true"]')) primary.add(download[1]);
             }
             if (target.pathname === '/models/' + modelId + '/reviews' && target.searchParams.has('modelVersionId')) {
-                hints.add(target.searchParams.get('modelVersionId'));
+                for (const id of target.searchParams.getAll('modelVersionId')) reviews.add(id);
             }
         }
-        // 切换版本时地址栏可能滞后。下载入口仍须唯一、与评论链接一致，并通过后续 API 和文件归属校验。
-        if (!hasDownload) {
-            for (const value of url.searchParams.getAll('modelVersionId')) hints.add(value);
-        }
+        // 下载入口随版本切换，地址栏和评论链接可能滞后。仅比较同一层级的 ID，API 仍须核实归属。
+        const address = new Set(url.searchParams.getAll('modelVersionId'));
+        const hints = primary.size ? primary : downloads.size ? downloads : address.size ? address : reviews;
+        const source = hints === address ? '地址栏' : hints === reviews ? '评论链接' : '下载按钮';
+        requireValue([...hints].every(value => /^\d+$/.test(value)), source + '中的版本号无效，请重新选择版本');
+        requireValue(hints.size <= 1, source + '指向多个版本（' + [...hints].slice(0, 4).join('、') + '），请重新选择版本');
         if (!hints.size) {
             const codes = Array.from(document.querySelectorAll('.mantine-Code-root'), getTextContentNormalized)
                 .filter(value => /^\d+$/.test(value));
             if (codes.length === 2 && codes[0] === modelId) hints.add(codes[1]);
         }
-        requireValue(hints.size <= 1 && [...hints].every(value => /^\d+$/.test(value)),
-            '页面版本标识不符，请等待版本切换完成后重试');
         return { modelId, version: [...hints][0] || null };
     }
 
