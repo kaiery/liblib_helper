@@ -17,7 +17,7 @@ const path = require('node:path');
                 return route.fulfill({ contentType: 'image/svg+xml', body:
                     '<svg xmlns="http://www.w3.org/2000/svg" width="300" height="500"><rect width="300" height="500" fill="#436785"/></svg>' });
             }
-            if (route.request().url().endsWith('/images/151876978') && route.request().resourceType() === 'document') {
+            if (/\/images\/(151876978|147040059)$/.test(route.request().url()) && route.request().resourceType() === 'document') {
                 return route.fulfill({ contentType: 'text/html', body:
                     '<style>body{background:#141518}#main{position:fixed;left:20px;top:80px;width:720px;height:500px;object-fit:contain}</style>' +
                     '<img src="https://image.civitai.com/portrait/avatar.jpeg" width="36" height="36">' +
@@ -180,6 +180,63 @@ const path = require('node:path');
         });
         await page.waitForTimeout(100);
         assert.equal(await detail.count(), 0);
+
+        // 详情查看器禁止背景点击，翻译扩展在 SAVE 内插入中文文本。
+        await page.goto('https://civitai.red/images/147040059');
+        await inject();
+        await detail.waitFor();
+        await page.evaluate(() => {
+            document.body.style.pointerEvents = 'none';
+            document.getElementById('main').style.pointerEvents = 'auto';
+        });
+        assert.equal(await detail.evaluate(el => getComputedStyle(el).pointerEvents), 'auto');
+        await detail.evaluate(el => {
+            const translation = document.createElement('span');
+            translation.textContent = ' 保存';
+            el.appendChild(translation);
+        });
+        await page.evaluate(() => new Promise(done => requestAnimationFrame(() => requestAnimationFrame(done))));
+        assert.equal(await detail.textContent(), 'SAVE 保存');
+        await page.evaluate(() => {
+            window.viewerEvents = [];
+            for (const name of ['pointerdown', 'mousedown', 'click']) {
+                document.addEventListener(name, e => {
+                    if (!e.target.closest('.chp-detail-badge')) return;
+                    window.viewerEvents.push(name);
+                    e.stopImmediatePropagation();
+                }, true);
+            }
+        });
+        const previousDownloads = downloads.length;
+        await detail.locator('span').click();
+        await page.locator('.chp-detail-badge[data-state=SAVED]').waitFor();
+        assert.deepEqual(await page.evaluate(() => window.viewerEvents), []);
+        assert.deepEqual(await page.evaluate(() => calls), ['https://image.civitai.com/portrait/original=true/147040059.jpeg']);
+        for (let i = 0; i < 40 && downloads.length < previousDownloads + 2; i++) await page.waitForTimeout(25);
+        assert.deepEqual(downloads.slice(previousDownloads).map(d => d.suggestedFilename()).sort(),
+            ['civitai_image_147040059.json', 'civitai_image_147040059.png']);
+        assert.equal(await detail.getAttribute('translate'), 'no');
+        assert.equal(await page.evaluate(() => document.body.style.pointerEvents), 'none');
+        // 切图瞬间点到旧角标不能下载上一张。新图在原生模态层内也应可用。
+        await page.evaluate(() => {
+            history.pushState({}, '', '/images/147040060');
+            document.querySelector('.chp-detail-badge').click();
+        });
+        await detail.waitFor({ state: 'detached' });
+        assert.equal(await page.evaluate(() => calls.length), 1);
+        await page.evaluate(() => {
+            const dialog = document.createElement('dialog');
+            dialog.style.cssText = 'width:90vw;height:90vh;pointer-events:auto';
+            const img = document.getElementById('main');
+            img.src = 'https://image.civitai.com/portrait/width=900/modal.jpeg';
+            dialog.appendChild(img);
+            document.body.appendChild(dialog);
+            dialog.showModal();
+        });
+        await page.locator('dialog[open] .chp-detail-badge').waitFor();
+        await detail.press('Enter');
+        await page.locator('.chp-detail-badge[data-state=SAVED]').waitFor();
+        assert.equal(await page.evaluate(() => calls[1]), 'https://image.civitai.com/portrait/original=true/147040060.jpeg');
         assert.deepEqual(errors, []);
         console.log('Chromium passed: SVG toolbar, log drawer, SPA, detail viewer, lazy video, shared badges, download bytes, retry state, history, import/export, preferences.');
     } finally {

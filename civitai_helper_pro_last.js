@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Civitai Helper Pro
 // @namespace    https://github.com/kaiery/liblib_helper/pro
-// @version      1.1.1.20261231
+// @version      1.1.2.20270101
 // @description  Civitai 图片与视频快捷收藏、生成参数和记录管理，Civitai / Liblib 模型资料 V2
 // @author       kaiery
 // @homepageURL  https://github.com/kaiery/liblib_helper
@@ -2272,7 +2272,7 @@
         panelEl.style.isolation = 'isolate';
 
         const parent = panelEl.parentElement;
-        if (parent) {
+        if (parent && panelEl.dataset.helperSite !== 'civitai') {
             if (!parent.style.position) {
                 parent.style.position = 'relative';
             }
@@ -2766,6 +2766,7 @@
             '.chp-log { box-sizing:border-box; width:100%; min-height:110px; resize:vertical; padding:7px; font:12px/1.6 system-ui; background:#191b1e; color:#dee2e6; border:0; border-radius:4px; }',
             '.chp-card { position:relative!important }',
             '.chp-badge { position:absolute; left:6px; top:6px; z-index:10; display:inline-flex; align-items:center; border:1px solid #ffffff40; border-radius:5px; padding:4px 7px; background:#1864abed; color:white; font:700 11px/1.3 system-ui; cursor:pointer; box-shadow:0 1px 5px #0005; user-select:none; }',
+            '.chp-badge { pointer-events:auto!important; touch-action:manipulation; }',
             '.chp-badge:hover, .chp-badge:focus-visible { filter:brightness(1.2); outline:1px solid white; }',
             '.chp-badge[data-state="SAVED"] { background:#087f5bed }',
             '.chp-badge[data-state="MEDIA ONLY"] { background:#995200ed }',
@@ -3037,8 +3038,11 @@
                 state = 'SAVED';
                 title = '已有保存记录，点击重新下载';
             }
-            if (badge.textContent !== state) badge.textContent = state;
-            badge.dataset.state = state;
+            // 根据脚本状态更新，避免翻译插件插入的子节点在按下与松开之间被反复替换。
+            if (badge.dataset.state !== state) {
+                badge.dataset.state = state;
+                badge.textContent = state;
+            }
             badge.title = title;
         }
         function refresh(id) {
@@ -3153,6 +3157,7 @@
             if (getComputedStyle(anchor).position === 'static') anchor.classList.add('chp-card');
             const badge = addElement(anchor, 'span', '', 'chp-badge');
             cards.set(anchor, badge);
+            badge.setAttribute('translate', 'no');
             badge.dataset.mediaId = id;
             badge.setAttribute('role', 'button');
             badge.tabIndex = 0;
@@ -3176,6 +3181,24 @@
         }
         let detailBadge, previous;
         const resize = typeof ResizeObserver === 'function' ? new ResizeObserver(() => syncDetail()) : null;
+        // 查看器可能在 document 捕获阶段处理拖动、关闭和切图。仅拦截当前角标内的事件。
+        function onDetailEvent(event) {
+            if (!detailBadge || !event.composedPath().includes(detailBadge)) return;
+            event.stopPropagation();
+            if (event.type !== 'click') return;
+            event.preventDefault();
+            const id = detailId();
+            const current = id && findDetailMedia(id, previous);
+            if (!current || previous?.id !== id || previous.source !== current.media.sourceUrl) {
+                syncDetail();
+                ui.log('当前图片或视频已切换，请等待加载完成后重新点击 SAVE', true);
+                return;
+            }
+            return saveMedia(current.media, id);
+        }
+        for (const name of ['pointerdown', 'pointerup', 'mousedown', 'mouseup', 'touchstart', 'touchend', 'click']) {
+            window.addEventListener(name, onDetailEvent, { capture: true, passive: name !== 'click' });
+        }
         function syncDetail() {
             const id = detailId();
             const current = id && badgesVisible() && findDetailMedia(id, previous);
@@ -3187,19 +3210,14 @@
                 return;
             }
             const { node, media, bounds } = current;
+            const host = node.closest('dialog[open]') || document.body;
             if (!detailBadge || !detailBadge.isConnected) {
-                detailBadge = addElement(document.body, 'button', '', 'chp-badge chp-detail-badge');
+                detailBadge = addElement(host, 'button', '', 'chp-badge chp-detail-badge notranslate');
+                detailBadge.setAttribute('translate', 'no');
                 detailBadge.style.position = 'fixed';
                 detailBadge.style.zIndex = '2147483646';
-                detailBadge.onclick = event => {
-                    event.preventDefault();
-                    event.stopPropagation();
-                    const currentId = detailId();
-                    const match = currentId && findDetailMedia(currentId, previous);
-                    if (!match || previous?.id !== currentId || previous.node !== match.node ||
-                        previous.source !== match.media.sourceUrl) return syncDetail();
-                    return saveMedia(match.media, currentId);
-                };
+            } else if (detailBadge.parentElement !== host) {
+                host.appendChild(detailBadge);
             }
             if (previous?.node !== node || !detailBadge.dataset.mediaId) {
                 resize?.disconnect();
