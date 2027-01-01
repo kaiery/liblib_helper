@@ -381,7 +381,7 @@ test('H-04 缺少版本触发词时只提示参数读取失败，重试成功后
     assert.match(b.status(), /^1 个示例的生成参数读取失败[\s\S]*109.*504/);
     await b.retry.click();
     assert.match(b.status(), /^保存完整成功/);
-    assert.doesNotMatch(b.alerts.join('\n'), /触发词|旧词|文件下载不完整/);
+    assert.doesNotMatch(b.status(), /触发词|旧词|文件下载不完整/);
     assert.doesNotMatch(b.status(), /504/);
     assert.equal(b.root.get(folder).json('example.json').examples[0].prompt, '补到参数');
 });

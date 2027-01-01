@@ -4,6 +4,139 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs/promises');
 const path = require('node:path');
 
+// 使用临时浏览器配置的私有文件系统，走完整的写入、校验、回读流程。
+async function testModelFeedback(page) {
+    const panel = page.locator('[data-helper-panel]');
+    const save = panel.locator('[data-helper-action="download-civitai"]');
+    const assertIdle = async () => {
+        await page.getByRole('button', { name: '保存模型信息', exact: true }).waitFor();
+        assert(await save.isEnabled());
+        assert.deepEqual(await save.evaluate(el => {
+            const style = getComputedStyle(el);
+            return [style.backgroundColor, style.backgroundImage];
+        }), ['rgb(25, 113, 194)', 'none']);
+    };
+    const receipt = panel.locator('.chp-receipt');
+    const name = panel.locator('.chp-version');
+    const change = id => page.evaluate(id => {
+        document.querySelector('#version-link').href = '/api/download/models/' + id;
+    }, id);
+    const long = 'Aurora XL Photorealistic Portrait Edition 2027 V3.';
+    await page.evaluate(long => {
+        const card = document.createElement('div');
+        card.className = 'mantine-Card-root';
+        card.dataset.withBorder = 'true';
+        card.style.width = '280px';
+        const link = document.createElement('a');
+        link.id = 'version-link';
+        link.href = '/api/download/models/101';
+        card.appendChild(link);
+        document.body.appendChild(card);
+        window.showDirectoryPicker = () => navigator.storage.getDirectory();
+        const other = window.fetch;
+        window.fetch = (url, init) => String(url).includes('/api/v1/models/') ? Response.json({
+            id: 10, name: 'Aurora', modelVersions: [101, 102].map(id => ({
+                id, modelId: 10, name: long + (id - 100), files: window.modelFiles || [], images: [], trainedWords: []
+            }))
+        }) : other(url, init);
+        window.alert = message => { throw new Error('Unexpected alert: ' + message); };
+    }, long);
+    await page.evaluate(() => { window.modelFiles = [{ name: 'a.safetensors', primary: true }, { name: 'b.safetensors' }]; });
+    await save.click();
+    await page.getByRole('heading', { name: /选择模型文件/ }).waitFor();
+    await page.getByRole('button', { name: '取消', exact: true }).click();
+    assert.equal(await save.innerText(), '已取消');
+    await assertIdle();
+    assert.equal(await receipt.isVisible(), false);
+    await page.evaluate(() => { window.modelFiles = []; });
+    await save.click();
+    await receipt.waitFor();
+    assert.equal(await save.innerText(), '✓ 已保存');
+    await page.waitForFunction(() => document.querySelector('.chp-version').textContent.includes('…'));
+    assert.match(await name.innerText(), /^Aur.*….*V3\.1$/);
+    assert.equal(await name.getAttribute('title'), long + '1');
+    assert.match(await receipt.innerText(), /已保存[\s\S]*\d\d:\d\d/);
+    await page.waitForFunction(() => {
+        const el = document.querySelector('[data-helper-panel]');
+        return el.scrollHeight <= el.clientHeight;
+    });
+    if (process.env.PRO_RESULT_SCREENSHOT) await panel.screenshot({ path: process.env.PRO_RESULT_SCREENSHOT });
+    await name.click();
+    assert.equal(await panel.locator('.chp-full-version').innerText(), long + '1');
+    assert.equal((await panel.boundingBox()).width, 238);
+    assert(await panel.evaluate(el => el.scrollWidth === el.clientWidth));
+    await name.click();
+    await assertIdle();
+    assert(await receipt.isVisible());
+    await panel.getByRole('button', { name: '收起' }).click();
+    await panel.getByRole('button', { name: '展开' }).click();
+    await page.waitForFunction(() => document.querySelector('.chp-version').textContent.includes('…'));
+    assert(await receipt.isVisible());
+    await change(102);
+    await receipt.getByText('✓ 上次成功').waitFor();
+    await page.evaluate(() => {
+        window.showDirectoryPicker = () => new Promise(resolve => {
+            window.finishPicker = () => resolve(navigator.storage.getDirectory());
+        });
+    });
+    await save.click();
+    await change(101);
+    await page.evaluate(() => window.finishPicker());
+    await page.waitForFunction(() => !document.querySelector('[data-helper-action="download-civitai"]').disabled);
+    assert.equal(await name.getAttribute('title'), long + '1');
+    assert.equal(await save.innerText(), '保存模型信息');
+    await change(102);
+    await page.waitForFunction(() => document.querySelector('.chp-version').title.endsWith('V3.2'));
+    assert.match(await receipt.innerText(), /已保存/);
+    assert((await panel.locator('.chp-log').inputValue()).includes(long + '2'));
+    await page.evaluate(() => { window.showDirectoryPicker = async () => { throw new DOMException('', 'AbortError'); }; });
+    await save.click();
+    assert.equal(await save.innerText(), '已取消');
+    assert(await receipt.isVisible());
+    await page.evaluate(() => { window.showDirectoryPicker = async () => { throw new DOMException('', 'NotAllowedError'); }; });
+    await save.click();
+    await panel.locator('.chp-issue').getByText(/重新授权/).waitFor();
+    assert.equal(await receipt.isVisible(), false);
+    await assertIdle();
+    await change(101);
+    await receipt.waitFor();
+    assert.equal(await name.getAttribute('title'), long + '1');
+    assert.equal(await panel.locator('.chp-issue').isVisible(), false);
+    await change(102);
+    await panel.locator('.chp-issue').getByText(/重新授权/).waitFor();
+    await change(101);
+    await receipt.waitFor();
+    await page.evaluate(() => history.pushState({}, '', '/models/11/another?modelVersionId=101'));
+    await receipt.waitFor({ state: 'hidden' });
+}
+
+async function testLiblibFeedback(page) {
+    await page.evaluate(() => {
+        const data = document.createElement('script');
+        data.id = '__NEXT_DATA__';
+        data.type = 'application/json';
+        data.textContent = JSON.stringify({ query: { uuid: 'demo' } });
+        document.body.appendChild(data);
+        const tab = document.createElement('div');
+        tab.className = 'ant-tabs-tab ant-tabs-tab-active';
+        tab.dataset.nodeKey = 'version-a';
+        tab.textContent = '测试版';
+        document.body.appendChild(tab);
+        window.showDirectoryPicker = () => navigator.storage.getDirectory();
+        window.fetch = async () => Response.json({ code: 0, data: { uuid: 'demo', name: 'Demo', versions: [
+            { uuid: 'version-a', name: '测试版', imageGroup: { images: [] } }
+        ] } });
+    });
+    const receipt = page.locator('.chp-receipt');
+    await page.locator('[data-helper-action="download-liblib"]').click();
+    await receipt.getByText('✓ 已保存').waitFor();
+    assert.equal(await page.locator('.chp-version').innerText(), '测试版');
+    await page.locator('.ant-tabs-tab').evaluate(tab => tab.dataset.nodeKey = 'version-b');
+    await receipt.getByText('✓ 上次成功').waitFor();
+    await page.locator('.ant-tabs-tab').evaluate(tab => tab.dataset.nodeKey = 'version-a');
+    await receipt.getByText('✓ 已保存').waitFor();
+}
+
 (async () => {
     const browser = await chromium.launch({ headless: true });
     try {
@@ -237,8 +370,14 @@ const path = require('node:path');
         await detail.press('Enter');
         await page.locator('.chp-detail-badge[data-state=SAVED]').waitFor();
         assert.equal(await page.evaluate(() => calls[1]), 'https://image.civitai.com/portrait/original=true/147040060.jpeg');
+        await page.goto('https://civitai.red/models/10/demo?modelVersionId=101');
+        await inject();
+        await testModelFeedback(page);
+        await page.goto('https://www.liblib.ai/modelinfo/demo');
+        await inject();
+        await testLiblibFeedback(page);
         assert.deepEqual(errors, []);
-        console.log('Chromium passed: SVG toolbar, log drawer, SPA, detail viewer, lazy video, shared badges, download bytes, retry state, history, import/export, preferences.');
+        console.log('Chromium passed: Civitai and Liblib save results, version switches, long names, toolbar, log drawer, detail viewer, badges, downloads, history and preferences.');
     } finally {
         await browser.close();
     }

@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Civitai Helper Pro
 // @namespace    https://github.com/kaiery/liblib_helper/pro
-// @version      1.1.2.20270101
+// @version      1.1.4.20270101
 // @description  Civitai 图片与视频快捷收藏、生成参数和记录管理，Civitai / Liblib 模型资料 V2
 // @author       kaiery
 // @homepageURL  https://github.com/kaiery/liblib_helper
@@ -315,14 +315,6 @@
                 else buttonEl.removeAttribute('style');
                 buttonEl.textContent = originalText;
                 buttonEl.disabled = originalDisabled;
-            },
-            resetAfter(ms) {
-                const delay = Number(ms) || 0;
-                if (delay <= 0) {
-                    api.reset();
-                    return;
-                }
-                setTimeout(() => api.reset(), delay);
             }
         };
 
@@ -918,6 +910,7 @@
         };
         return {
             common, details, parts, directory, title, origin: page.origin, base: page.base,
+            missingMediaList: !Array.isArray(images),
             rows: buildMediaRecords(Array.isArray(images) ? images : [], common, job.warn)
         };
     }
@@ -1766,6 +1759,7 @@
                 await writeStream(created, stream => stream.write(new TextEncoder().encode(text)));
                 requireValue(await readText(dir, name) === text, '回读不一致');
             } catch (error) {
+                job.txtFailed = true;
                 job.warn('兼容 TXT 保存失败 · ' + name + ' · ' + reason(error));
             }
         }
@@ -1817,7 +1811,8 @@
         return result;
     }
 
-    function saveTitle(rows, warnings) {
+    function saveOutcome(target, job, warnings) {
+        const { rows } = target;
         // 外部封面和示例是两个独立文件，重试后只统计仍未保存的文件。
         const missingFiles = rows.filter(row => row.coverFailed).length +
             rows.filter(row => row.record.mediaStatus !== 'local').length;
@@ -1825,10 +1820,17 @@
         const issues = [];
         if (missingFiles) issues.push('文件下载不完整（缺 ' + missingFiles + ' 个文件）');
         if (missingParams) issues.push(missingParams + ' 个示例的生成参数读取失败');
-        return issues.join('，') || (warnings.size ? '保存完成' : '保存完整成功');
+        return {
+            title: issues.join('，') || (warnings.size ? '保存完成' : '保存完整成功'),
+            issue: [missingFiles && missingFiles + ' 个文件下载失败',
+                missingParams && missingParams + ' 个示例参数读取失败',
+                target.missingMediaList && '未取得媒体列表，请重新保存',
+                job.txtFailed && '兼容 TXT 保存失败'].filter(Boolean).join('，')
+        };
     }
 
-    async function startSave(source, button, controls = {}, retry = null) {
+    async function startSave(source, button, controls, retry = null) {
+        const selection = controls.feedback.begin(retry?.selection);
         const progress = createButtonProgressController(button);
         const controller = new AbortController();
         const warnings = new Set(retry?.collectionWarnings), notes = new Set();
@@ -1845,34 +1847,30 @@
             controls.cancel.hidden = false;
             controls.cancel.disabled = false;
             controls.cancel.onclick = () => controller.abort();
-            controls.retry.hidden = true;
-            controls.retry.onclick = null;
             controls.compat.disabled = true;
-            controls.status.textContent = retry ? '正在重试失败项' : '正在保存资料';
-            controls.status.title = '';
         }
         progress?.start();
-        let title, result = null;
+        let title, issue, retryTask, target, result = null;
         try {
             const page = retry ? null : snapshotPage(source, job.warn);
             job.stage = '选择目录';
             const root = retry?.root || await window.showDirectoryPicker({ mode: 'readwrite' });
             job.stage = '核对模型、版本和文件';
-            const target = retry?.target ?? collectTarget(page, source === 'civitai'
+            target = retry?.target ?? collectTarget(page, source === 'civitai'
                 ? await loadCivitai(page, job) : await loadLiblib(page, job), job);
             const collectionWarnings = [...warnings];
             checkCancelled(job.signal);
             result = await withDirectoryLock(target.directory, () => saveTarget(root, target, job));
             const retryable = target.rows.some(row => row.coverFailed || row.record.mediaStatus === 'failed' ||
                 (row.problem && source === 'civitai' && /^\d+$/.test(row.record.imageId)));
-            if (retryable && controls.retry) {
-                controls.retry.hidden = false;
-                controls.retry.onclick = () => startSave(source, button, controls, { target, root, compat: job.compat, collectionWarnings });
+            if (retryable) {
+                retryTask = { target, root, compat: job.compat, collectionWarnings, selection };
                 job.info('可点击“重试失败项”补齐本次任务');
             }
-            title = saveTitle(target.rows, warnings);
+            ({ title, issue } = saveOutcome(target, job, warnings));
         } catch (error) {
             title = error?.name === 'AbortError' ? '保存已取消' : '保存失败';
+            if (error?.name !== 'AbortError') issue = '保存失败 · ' + reason(error);
             warnings.add(job.stage + ' · ' + reason(error));
         } finally {
             if (controls.cancel) {
@@ -1882,22 +1880,12 @@
             }
             progress?.reset();
         }
-        const message = [title, ...warnings, ...notes].join('\n');
-        controls.log?.(message, !result && !controller.signal.aborted);
-        if (controls.status) {
-            controls.status.textContent = title;
-            controls.status.title = message;
-        }
-        alert(message);
+        const name = target?.common.modelVersionName || target?.common.modelVersionId || selection.version;
+        const message = [title, ...warnings, ...notes];
+        if (name) message.push('模型版本 · ' + name);
+        controls.log(message.join('\n'), !!issue);
+        controls.feedback.finish(selection, { name, issue, retryTask, failed: !result, retried: !!retry });
         return result;
-    }
-
-    function saveLibLibAuthImagesInfo(button, controls) {
-        return startSave('liblib', button, controls);
-    }
-
-    function saveCivitaiModelInfo(button, controls) {
-        return startSave('civitai', button, controls);
     }
 
     function isCivitaiNonModelDescriptionSpoiler(element) {
@@ -2403,12 +2391,14 @@
             panelEl.style.visibility = 'hidden';
             panelEl.style.left = '-9999px';
             panelEl.style.top = '0';
-            const panelHeight = Math.max(120, Math.round(panelEl.getBoundingClientRect().height || panelEl.offsetHeight || 220));
+            // 状态行和日志可能改变面板高度，不能用上次贴近视口底部时的限高来测量。
+            panelEl.style.maxHeight = 'none';
+            const panelHeight = Math.max(120, Math.ceil(panelEl.getBoundingClientRect().height || panelEl.offsetHeight || 220));
 
             const canPlaceRight = (viewportWidth - rect.right) >= width + gap + 12;
             const canPlaceLeft = rect.left >= width + gap + 12;
             const canPlaceAbove = rect.top >= panelHeight + gap + 72;
-            const bottomLimit = Math.max(12, viewportHeight - panelHeight - 12);
+            const bottomLimit = Math.max(12, viewportHeight - panelHeight - 16);
 
             if (canPlaceRight) {
                 left = Math.min(Math.round(rect.right + gap), viewportWidth - width - 12);
@@ -3238,6 +3228,167 @@
         return { scan, syncDetail };
     }
 
+    // 当前页面内按模型、版本记住保存结果。版本名只用于显示，同名版本不能共用结果或重试任务。
+    function createSaveFeedback(site, area, button, controls, ui) {
+        const dark = site === 'civitai';
+        const history = new Map();
+        let current, busy = false, clearFlash;
+        function selection() {
+            const url = new URL(window.location.href);
+            if (!dark) {
+                const tab = document.querySelector('.ant-tabs-tab.ant-tabs-tab-active');
+                return { model: url.pathname.split('/')[2], version: tab?.getAttribute('data-node-key') };
+            }
+            try {
+                const ids = getCivitaiIdsFromPage(url);
+                return { model: ids.modelId, version: ids.version };
+            } catch (_) {
+                // 切换途中标识冲突时，不能借用任何已确认版本的结果。
+                return { model: url.pathname.match(/^\/models\/(\d+)/)?.[1], version: undefined };
+            }
+        }
+        const same = (a, b) => a?.model === b.model && a?.version === b.version;
+        const box = addElement(area, 'div', '', 'chp-result');
+        box.style.cssText = 'min-width:0;font:12px/1.5 system-ui,sans-serif;overflow-wrap:anywhere';
+        box.setAttribute('role', 'status');
+        box.setAttribute('translate', 'no');
+        box.hidden = true;
+        const receipt = addElement(box, 'div', '', 'chp-receipt');
+        receipt.style.cssText = 'align-items:center;gap:6px;white-space:nowrap';
+        const label = addElement(receipt, 'span');
+        const name = addElement(receipt, 'button', '', 'chp-version');
+        name.style.cssText = 'min-width:0;flex:1 1 0;contain:inline-size;overflow:hidden;white-space:nowrap;' +
+            'background:none;border:0;padding:0;font:inherit;text-align:left;color:inherit;opacity:1';
+        const time = addElement(receipt, 'time');
+        time.style.color = dark ? '#adb5bd' : '#495057';
+        const full = addElement(box, 'div', '', 'chp-full-version');
+        full.id = 'chp-full-version';
+        full.style.cssText = 'white-space:normal;overflow-wrap:anywhere;margin-top:4px;max-height:8em;overflow:auto';
+        name.setAttribute('aria-controls', full.id);
+        function expand(open) {
+            full.hidden = !open;
+            name.setAttribute('aria-expanded', String(open));
+        }
+        name.onclick = () => { expand(full.hidden); ui?.layout(); };
+        // 只压缩名称，按实际字宽保留首尾。收起后重新展开、面板宽度变化时重新测量。
+        function fitName() {
+            if (!name.clientWidth || !name.title) return;
+            const chars = Array.from(name.title);
+            name.textContent = name.title;
+            const overflow = name.scrollWidth > name.clientWidth;
+            name.disabled = !overflow;
+            name.style.cursor = overflow ? 'pointer' : 'default';
+            name.style.textDecoration = overflow ? 'underline dotted' : 'none';
+            if (!overflow) return expand(false);
+            const shorten = n => chars.slice(0, Math.floor(n / 2)).join('') + '…' +
+                chars.slice(chars.length - Math.ceil(n / 2)).join('');
+            let lo = 0, hi = chars.length;
+            while (hi - lo > 1) {
+                const mid = Math.floor((hi + lo) / 2);
+                name.textContent = shorten(mid);
+                if (name.scrollWidth <= name.clientWidth) lo = mid;
+                else hi = mid;
+            }
+            name.textContent = shorten(lo);
+        }
+        if (typeof ResizeObserver !== 'undefined') new ResizeObserver(fitName).observe(name);
+        const issue = addElement(box, 'div', '', 'chp-issue');
+        issue.style.cssText = 'align-items:center;justify-content:space-between;gap:4px';
+        const reasonText = addElement(issue, 'span');
+        const retry = controls.retry;
+        retry.style.cssText = 'background:transparent;border:1px solid currentColor;border-radius:4px;' +
+            'padding:3px 5px;cursor:pointer;font:inherit;color:inherit;flex:none';
+        issue.appendChild(retry);
+        if (!ui) {
+            const details = addElement(area, 'details');
+            details.hidden = true;
+            details.style.cssText = 'font-size:12px;color:#333;cursor:pointer;overflow-wrap:anywhere';
+            addElement(details, 'summary', '最近一次保存详情');
+            const report = addElement(details, 'div', '', 'chp-report');
+            report.style.whiteSpace = 'pre-wrap';
+            controls.log = text => {
+                report.textContent = text;
+                details.hidden = false;
+                details.open = false;
+            };
+        }
+        function render() {
+            const versions = history.get(current.model);
+            const item = versions?.get(current.version);
+            const success = item || versions?.lastSuccess;
+            const problem = !busy && item?.issue;
+            const showSuccess = success && !success.issue;
+            box.hidden = !showSuccess && !problem;
+            receipt.style.display = showSuccess ? 'flex' : 'none';
+            issue.style.display = problem ? 'flex' : 'none';
+            expand(false);
+            if (showSuccess) {
+                label.textContent = item ? '✓ 已保存' : '✓ 上次成功';
+                receipt.style.color = item ? (dark ? '#69db9d' : '#087f5b') : (dark ? '#ced4da' : '#495057');
+                name.title = full.textContent = name.textContent = success.name;
+                name.setAttribute('aria-label', success.name);
+                time.textContent = success.time;
+                fitName();
+            }
+            reasonText.textContent = problem || '';
+            issue.style.color = item?.failed ? (dark ? '#ff8787' : '#c92a2a') : (dark ? '#ffc078' : '#994c00');
+            retry.hidden = !problem || !item.retryTask;
+            // 被点击的重试按钮只补原任务。即便这时地址栏已变化，也不能改用新页面的版本。
+            retry.title = retry.hidden ? '' : '重试 ' + item.name;
+            retry.onclick = retry.hidden ? null : () => startSave(site, button, controls, item.retryTask);
+            ui?.layout();
+        }
+        function sync() {
+            if (!current) return;
+            const next = selection();
+            if (same(current, next)) return;
+            clearFlash?.();
+            current = next;
+            render();
+        }
+        function flash(text, color, delay) {
+            // 主按钮只设置了 backgroundColor，读取 background 简写可能得到空串。
+            const original = button.textContent, originalColor = button.style.backgroundColor;
+            button.textContent = text;
+            button.style.backgroundColor = color;
+            clearFlash = () => {
+                clearTimeout(timer);
+                clearFlash = null;
+                button.textContent = original;
+                button.style.backgroundColor = originalColor;
+            };
+            const timer = setTimeout(clearFlash, delay);
+        }
+        return {
+            sync,
+            begin(original) {
+                clearFlash?.();
+                current = selection();
+                busy = true;
+                render();
+                return original || current;
+            },
+            finish(saved, item) {
+                busy = false;
+                current = selection();
+                const cancelled = item.failed && !item.issue;
+                if (!cancelled) {
+                    let versions = history.get(saved.model);
+                    if (!versions) history.set(saved.model, versions = new Map());
+                    versions.set(saved.version, item);
+                    if (!item.issue) {
+                        item.time = new Date().toLocaleTimeString('zh-CN', { hour: '2-digit', minute: '2-digit', hour12: false });
+                        versions.lastSuccess = item;
+                    }
+                }
+                render();
+                if (!same(current, saved)) return;
+                if (cancelled) flash('已取消', '#495057', 1500);
+                else if (!item.issue) flash(item.retried ? '✓ 已补齐失败项' : '✓ 已保存', '#087f5b', 2500);
+            }
+        };
+    }
+
     function createButtons(site) {
         // 统一创建控制面板。liblib 走原地插入，Civitai 走浮层模式。
         const div1 = document.createElement('div');
@@ -3299,7 +3450,7 @@
 
         const controls = {
             compat: document.createElement('input'), cancel: document.createElement('button'),
-            retry: document.createElement('button'), status: document.createElement('span')
+            retry: document.createElement('button')
         };
         const options = document.createElement('label');
         options.style.fontSize = '13px';
@@ -3316,29 +3467,18 @@
             action.style.cursor = 'pointer';
             action.style.padding = '6px';
         }
-        controls.status.style.fontSize = '12px';
-        controls.status.style.color = options.style.color;
         const ui = site === 'civitai' ? createProPanel(div1, dragBar, controls) : null;
         const modelArea = ui?.model || div1;
-
+        const saveButton = addElement(modelArea, 'button', '保存模型信息');
+        saveButton.dataset.helperAction = 'download-' + site;
+        saveButton.addEventListener('click', () => startSave(site, saveButton, controls));
+        saveButton.style.cssText = 'padding:15px;color:white;display:block;flex:1;cursor:pointer;pointer-events:auto';
         if (site === 'liblib') {
             div1.style.padding = '8px 0';
             div1.style.boxSizing = 'border-box';
-            const button1 = document.createElement('button');
-            button1.type = 'button';
-            button1.dataset.helperAction = 'download-liblib';
-            button1.textContent = '保存模型信息';
-            button1.addEventListener('click', () => saveLibLibAuthImagesInfo(button1, controls));
-            button1.style.padding = '15px';
-            button1.style.width = "200px";
-            button1.style.backgroundColor = 'red';
-            button1.style.color = 'white';
-            button1.style.display = 'block';
-            button1.style.flex = "1";
-            button1.style.borderRadius = '8px'; // 设置圆角半径
-            button1.style.cursor = 'pointer';
-            button1.style.pointerEvents = 'auto';
-            div1.appendChild(button1);
+            saveButton.style.width = '200px';
+            saveButton.style.backgroundColor = 'red';
+            saveButton.style.borderRadius = '8px';
         } else if (site === 'civitai') {
             div1.style.padding = '12px';
             div1.style.background = 'var(--mantine-color-dark-6, #25262b)';
@@ -3348,43 +3488,31 @@
             div1.style.boxShadow = '0 8px 24px rgba(0, 0, 0, 0.35)';
             div1.style.minWidth = '220px';
             div1.style.maxWidth = '300px';
-            const button2 = document.createElement('button');
-            button2.type = 'button';
-            button2.dataset.helperAction = 'download-civitai';
-            button2.textContent = '保存模型信息';
-            button2.addEventListener('click', () => saveCivitaiModelInfo(button2, controls));
-            button2.style.padding = '15px';
-            button2.style.width = "100%";
-            button2.style.backgroundColor = '#1971c2';
-            button2.style.fontWeight = '600';
-            button2.style.border = 'none';
-            button2.style.color = 'white';
-            button2.style.display = 'block';
-            button2.style.flex = "1";
-            button2.style.borderRadius = '4px';
-            button2.style.cursor = 'pointer';
-            button2.style.pointerEvents = 'auto';
-            modelArea.appendChild(button2);
+            saveButton.style.width = '100%';
+            saveButton.style.backgroundColor = '#1971c2';
+            saveButton.style.fontWeight = '600';
+            saveButton.style.border = 'none';
+            saveButton.style.borderRadius = '4px';
         }
 
+        controls.feedback = createSaveFeedback(site, modelArea, saveButton, controls, ui);
         (ui?.settings || modelArea).appendChild(options);
         modelArea.appendChild(controls.cancel);
-        modelArea.appendChild(controls.retry);
-        (ui?.settings || modelArea).appendChild(controls.status);
         ensurePanelInteractive(div1);
 
-        return { panel: div1, ui };
+        return { panel: div1, ui, feedback: controls.feedback };
     }
 
     // ---------------------------------------------------------------
     // 监听器
     // ---------------------------------------------------------------
-    function createObserver(site, { panel, ui }) {
+    function createObserver(site, { panel, ui, feedback }) {
         const collection = ui && createCollection(ui);
         const roots = new Set();
         let href = '';
         let scheduled = false;
         let reposition = true;
+        let checkVersion = false;
         const scheduleInsert = () => {
             if (scheduled) return;
             scheduled = true;
@@ -3392,6 +3520,7 @@
                 scheduled = false;
                 if (ui && href !== window.location.href) {
                     href = window.location.href;
+                    checkVersion = true;
                     const path = window.location.pathname;
                     ui.model.hidden = !/^\/models\/\d+(?:\/|$)/.test(path);
                     ui.settings.hidden = ui.model.hidden;
@@ -3399,6 +3528,10 @@
                     roots.clear();
                     roots.add(document);
                     reposition = true;
+                }
+                if (checkVersion) {
+                    checkVersion = false;
+                    feedback.sync();
                 }
                 if (reposition || panel.parentElement !== document.body) {
                     tryInsertButtons(site, panel);
@@ -3418,6 +3551,7 @@
         const observer = new MutationObserver(mutations => {
             for (const mutation of mutations) {
                 if (panel.contains(mutation.target)) continue;
+                if (!ui || !ui.model.hidden && !['src', 'srcset', 'data-image-id'].includes(mutation.attributeName)) checkVersion = true;
                 if (!collection) { layout(); return; }
                 if (mutation.type === 'attributes') {
                     roots.add(mutation.target);
@@ -3429,11 +3563,11 @@
                     if (!ui.model.hidden && roots.size) reposition = true;
                 }
             }
-            if (roots.size || href !== window.location.href || panel.parentElement !== document.body ||
+            if (checkVersion || roots.size || href !== window.location.href || panel.parentElement !== document.body ||
                 (ui && detailId() && mutations.some(m => m.removedNodes.length))) scheduleInsert();
         });
-        observer.observe(document.body, { childList: true, subtree: true,
-            ...(ui && { attributes: true, attributeFilter: ['src', 'srcset', 'href', 'data-image-id', 'aria-hidden'] }) });
+        observer.observe(document.body, { childList: true, subtree: true, attributes: true,
+            attributeFilter: ui ? ['src', 'srcset', 'href', 'data-image-id', 'aria-hidden', 'hidden'] : ['class', 'data-node-key'] });
         window.addEventListener('resize', layout, { passive: true });
         window.addEventListener('scroll', () => {
             if (!ui || !ui.model.hidden && panel.dataset.helperPositionMode !== 'manual') layout();

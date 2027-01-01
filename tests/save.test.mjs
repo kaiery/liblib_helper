@@ -168,7 +168,11 @@ test('T03 正式触发词分隔、占位语、大小写、不拆数组短语，�
     for (const [value, status, words] of cases) {
         const b = browser({ model: civitai({ trainedWords: value }) });
         await b.save();
-        assert.deepEqual(b.alerts, ['保存完整成功']);
+        if (process.env.HELPER_EDITION === 'classic') assert.deepEqual(b.alerts, ['保存完整成功']);
+        else {
+            assert.deepEqual(b.alerts, []);
+            assert.match(b.status(), /^保存完整成功\n模型版本 · 第一版$/);
+        }
         const { model, dir } = read(b);
         assert.equal(model.triggerStatus, status);
         assert.deepEqual(model.triggerWords, words);
@@ -241,6 +245,11 @@ test('T04 十个媒体 110→101 逆序返回，每项独立；切页后重试�
     }
     assert.match(b.status(), /^1 个示例的生成参数读取失败[\s\S]*103.*503/);
     assert.doesNotMatch(b.status(), /文件下载不完整/);
+    if (process.env.HELPER_EDITION !== 'classic') {
+        assert.equal(b.retry.parentElement.children[0].textContent, '1 个示例参数读取失败');
+        assert.equal(b.panel.all().find(el => el.title === '操作日志、收藏记录与保存选项').dataset.unread, 'true');
+        assert.deepEqual(b.alerts, []);
+    }
     const oldTxt = dir.text('example.txt');
     const oldDownloadCount = b.media.length;
     b.location.href = 'https://civitai.com/models/9?modelVersionId=191';
@@ -330,7 +339,7 @@ test('T05 重复封面只计一条、视频分片、重名消歧、下载失败�
     assert.equal(root.text('demo.v1.jpeg'), '用户封面');
     assert.equal(dir.text('same.jpeg'), '用户媒体');
     assert.match(b.status(), /^文件下载不完整（缺 1 个文件）[\s\S]*示例图片（ID 104）.*下载失败/);
-    assert.doesNotMatch(JSON.stringify([b.alerts, b.logs, dir.group()]), /PRIVATE/);
+    assert.doesNotMatch(JSON.stringify([b.status(), b.logs, dir.group()]), /PRIVATE/);
     assert.equal(dir.get('fail.jpg'), undefined);
     const before = b.media.length;
     failing = false;
@@ -352,15 +361,25 @@ test('T05 无触发词时只报告未下载的封面和示例，重试后按实�
     };
     await b.save();
     assert.match(b.status(), /^文件下载不完整（缺 2 个文件）\n外部封面下载失败.*ID 7.*\n示例图片（ID 7）.*下载失败/);
+    if (process.env.HELPER_EDITION !== 'classic') {
+        assert.equal(b.retry.parentElement.children[0].textContent, '2 个文件下载失败');
+        assert.equal(b.panel.all().find(el => el.className === 'chp-receipt').style.display, 'none');
+    }
     coverOnly = true;
     await b.retry.click();
     assert.match(b.status(), /^文件下载不完整（缺 1 个文件）\n外部封面下载失败/);
+    if (process.env.HELPER_EDITION !== 'classic') assert.equal(b.retry.parentElement.children[0].textContent, '1 个文件下载失败');
     assert.equal(read(b, '浮光_测试版').rows[0].mediaStatus, 'local');
     b.root.state.hook = null;
     await b.retry.click();
     assert.match(b.status(), /^保存完整成功/);
-    assert.doesNotMatch(b.alerts.join('\n'), /触发词|旧词/);
+    assert.doesNotMatch(b.status(), /触发词|旧词/);
     assert.equal(b.retry.hidden, true);
+    if (process.env.HELPER_EDITION !== 'classic') {
+        assert.equal(b.saveButton.textContent, '✓ 已补齐失败项');
+        assert.equal(b.panel.all().find(el => el.className === 'chp-receipt').style.display, 'flex');
+        assert.deepEqual(b.alerts, []);
+    }
 });
 
 test('T05 封面自身的备用地址，绝不拿第二张代替；重复运行不添加重复记录', async () => {
@@ -505,7 +524,7 @@ test('H-04 双平台悬浮面板可移动、复位，保存时有进度且操作
         assert.equal(panel.dataset.helperPositionMode, 'auto');
         await b.save();
         assert.equal(b.saveButton.disabled, false);
-        assert.equal(b.saveButton.textContent, process.env.HELPER_EDITION === 'classic' ? '下载封面+生成信息' : '保存模型信息');
+        assert.equal(b.saveButton.textContent, process.env.HELPER_EDITION === 'classic' ? '下载封面+生成信息' : '✓ 已保存');
         assert.equal(b.compat.disabled, false);
         assert.equal(b.cancel.hidden, true);
     }

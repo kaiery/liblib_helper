@@ -221,6 +221,7 @@ export function browser(options = {}) {
         requestAnimationFrame(fn) { callbacks.push(fn); return callbacks.length; },
         cancelAnimationFrame(id) { callbacks[id - 1] = null; },
         setTimeout(fn, delay) { if (delay >= 600 && delay % 600 === 0) queueMicrotask(fn); },
+        clearTimeout() {},
         crypto: { subtle: webcrypto.subtle, randomUUID() {
             const id = ++root.state.id + (source === 'liblib' ? 1000 : 0);
             return '00000000-0000-4000-8000-' + String(id).padStart(12, '0');
@@ -245,9 +246,13 @@ export function browser(options = {}) {
     const retry = elements.find(el => el.textContent === '重试失败项');
     const cancel = elements.find(el => el.textContent === '取消保存');
     const compat = elements.find(el => el.type === 'checkbox' && !el.dataset.muteNotice);
+    const report = elements.find(el => el.className === 'chp-log' || el.className === 'chp-report');
+    const status = () => report
+        ? (report.value || report.textContent).replace(/^\[[^\]]+\] /, '').split(/\n\[\d[^\]]*\] /)[0].trimEnd()
+        : alerts.at(-1);
     assert(save && retry && cancel && compat, '面板必须包含全部操作');
     if (options.compat === false) compat.checked = false;
     return { root, alerts, requests, media, logs, parameterIds, save: () => save.click(), retry, cancel, compat,
         panel: elements.find(el => el.dataset.helperPanel), saveButton: save, frame,
-        location, status: () => alerts.at(-1), unit: context.unit, snapshot: { model, folded, tab } };
+        location, status, unit: context.unit, snapshot: { model, folded, tab } };
 }
