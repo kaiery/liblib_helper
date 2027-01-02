@@ -72,6 +72,57 @@ test('T08 用户编辑的旧 TXT、原媒体、第三方文件和权重均不覆
     assert.equal(old.entries.size, 1);
 });
 
+test('Pro 接管旧版 Civitai 目录，仅补缺图、坏图和尺寸不符的图片，保留用户封面', { skip: process.env.HELPER_EDITION === 'classic' }, async () => {
+    const root = new Directory();
+    const dir = await root.getDirectoryHandle(folder, { create: true });
+    dir.put('样例模型.txt', 'modelId: 1\r\nmodelVersionId: 12\r\nmodelFile: demo.v1.safetensors');
+    dir.put('101.jpeg', 'good');
+    dir.put('102.jpeg', '');
+    dir.put('103.jpeg', 'broken');
+    dir.put('104.jpeg', 'wrong size');
+    root.put('demo.v1.jpeg', 'custom cover');
+    const model = civitai({ images: [101, 102, 103, 104, 105].map(id => image(id, { width: 800, height: 600 })) });
+    const b = browser({ root, model, beforeStart(ctx) {
+        ctx.createImageBitmap = async file => {
+            const data = Buffer.from(await file.arrayBuffer()).toString();
+            if (data === 'broken') throw new Error('decode failed');
+            return { width: data === 'good' ? 800 : 320, height: 600, close() {} };
+        };
+    } });
+    await b.save();
+    assert.match(b.status(), /复用旧版示例图片 1 张/);
+    assert.deepEqual(b.media.map(r => r.url.split('/').pop()), ['102.jpeg', '103.jpeg', '104.jpeg', '105.jpeg']);
+    assert.deepEqual(b.parameterIds, ['101','102','103','104','105']);
+    assert.deepEqual(dir.json('example.json').examples.map(r => r.fileName),
+        ['101.jpeg','102_2.jpeg','103_2.jpeg','104_2.jpeg','105.jpeg']);
+    assert.equal(dir.text('103.jpeg'), 'broken');
+    assert.equal(root.text('demo.v1.jpeg'), 'custom cover');
+    assert.equal(root.text('demo.v1_2.jpeg'), 'good');
+    assert.equal(dir.json('model.json').cover.fileName, 'demo.v1_2.jpeg');
+    await b.save();
+    assert.equal(b.media.length, 4);
+    assert.equal(root.get('demo.v1_3.jpeg'), undefined);
+});
+
+test('Pro 不凭相同的文件名或缺失的版本信息认领旧图片', { skip: process.env.HELPER_EDITION === 'classic' }, async () => {
+    for (const [txt, item] of [
+        ['modelId: 1\nmodelFile: demo.v1.safetensors', image(101)],
+        ['modelId: 1\nmodelVersionId: 12\nmodelFile: demo.v1.safetensors', image(102, { url: 'https://media.example.org/101.jpeg' })],
+        ['modelId: 1\nmodelVersionId: 12\nmodelFile: demo.v1.safetensors', { url: 'https://media.example.org/101.jpeg' }]
+    ]) {
+        const root = new Directory();
+        const dir = await root.getDirectoryHandle(folder, { create: true });
+        dir.put('样例模型.txt', txt);
+        dir.put('101.jpeg', 'unverified');
+        const b = browser({ root, model: civitai({ images: [item] }), beforeStart(ctx) {
+            ctx.createImageBitmap = async () => ({ width: 10, height: 10, close() {} });
+        } });
+        await b.save();
+        assert.equal(dir.text('101.jpeg'), 'unverified');
+        assert.equal(dir.json('example.json').examples[0].fileName, '101_2.jpeg');
+    }
+});
+
 test('T08 同目录其他版本、文件、平台、损坏资料、未知 schema、文件名或状态异常一律停止', async () => {
     const { root, dir, snapshot, checkUserFiles } = await fixture();
     for (const options of [

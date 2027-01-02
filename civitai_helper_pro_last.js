@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Civitai Helper Pro
 // @namespace    https://github.com/kaiery/liblib_helper/pro
-// @version      1.1.5.20270101
+// @version      1.1.6.20270102
 // @description  Civitai 图片与视频快捷收藏、生成参数和记录管理，Civitai / Liblib 模型资料 V2
 // @author       kaiery
 // @homepageURL  https://github.com/kaiery/liblib_helper
@@ -802,9 +802,10 @@
         if (files.length && !file) throw new DOMException('已取消选择文件', 'AbortError');
         checkRelation(file?.modelId, page.modelId, '文件所属模型');
         checkRelation(file?.modelVersionId, versionId, '文件所属版本');
+        const ambiguousFile = file && files.some(other => other !== file && other.name === file.name);
         if (file) {
             requireValue(validName(file.name), '所选模型文件名非法，已停止写入');
-            if (files.some(other => other !== file && other.name === file.name)) {
+            if (ambiguousFile) {
                 const id = identifier(file.id, job.warn, '文件 ID');
                 requireValue(id && files.filter(item => identifier(item.id) === id).length === 1, '同名文件无法消歧，请改选文件');
             }
@@ -814,7 +815,7 @@
         return {
             model, ver, file, modelFile: file?.name ?? null, modelId: page.modelId, versionId,
             modelUrl: modelUrl.href,
-            images: ver.images, extra: {}
+            images: ver.images, extra: {}, ambiguousFile
         };
     }
 
@@ -913,7 +914,7 @@
         };
         return {
             common, details, parts, directory, title, origin: page.origin, base: page.base,
-            missingMediaList: !Array.isArray(images),
+            missingMediaList: !Array.isArray(images), ambiguousFile: data.ambiguousFile,
             rows: buildMediaRecords(Array.isArray(images) ? images : [], common, job.warn)
         };
     }
@@ -1566,11 +1567,46 @@
         throw new SaveError('同名媒体过多，请改选目录');
     }
 
-    async function saveMediaFile(dir, target, row, external, job) {
+    // 旧 TXT 只能确认目录归属。图片还须有独立的媒体 ID，且文件可解码、尺寸相符。
+    async function legacyImage(dir, row) {
+        const { record, url } = row;
+        if (record.type !== 'image' || !url || !/^[1-9]\d*$/.test(record.imageId)) return null;
+        const name = mediaFilename(url, record.type, record.imageId);
+        if (splitFilename(name).name !== record.imageId) return null;
+        const handle = await fileAt(dir, name);
+        if (!handle) return null;
+        const file = await handle.getFile();
+        if (!file.size || typeof createImageBitmap !== 'function') return null;
+        let bitmap;
+        try {
+            // Civitai 的 .jpeg 链接也可能返回 PNG，以实际图像为准。
+            bitmap = await createImageBitmap(file);
+            if ((record.width && record.width !== bitmap.width) || (record.height && record.height !== bitmap.height)) return null;
+            return name;
+        } catch (_) {
+            return null;
+        } finally {
+            bitmap?.close();
+        }
+    }
+
+    async function saveMediaFile(dir, target, row, external, job, coverSource = null) {
         const { url, record } = row;
         const label = external ? '封面' : '媒体下载';
         const desired = mediaFilename(url, record.type, record.imageId);
-        const name = await freeMediaName(dir, external ? target.directory + '.' + splitFilename(desired).extension : desired);
+        const destination = external ? target.directory + '.' + splitFilename(desired).extension : desired;
+        // 外部封面只有模型名，不能据此认定是本次首图。和已确认的示例逐字节核对。
+        if (coverSource) {
+            const old = await fileAt(dir, destination);
+            if (old) {
+                const file = await old.getFile();
+                if (file.size === coverSource.byteLength) {
+                    const bytes = new Uint8Array(await file.arrayBuffer());
+                    if (bytes.every((value, index) => value === coverSource[index])) return destination;
+                }
+            }
+        }
+        const name = await freeMediaName(dir, destination);
         const options = { signal: job.signal, type: record.type, referer: target.details.modelUrl, onProgress: fraction => job.progress(label, fraction) };
         const candidates = external && target.common.source === 'civitai' && record.type === 'image'
             ? getCivitaiImageUrlCandidates(url) : [url];
@@ -1598,6 +1634,11 @@
             },
             async getFile() { return handle.getFile(); }
         };
+        if (coverSource) {
+            checkCancelled(job.signal);
+            await writeStream(lazyFile, stream => stream.write(coverSource));
+            return handle.name || name;
+        }
         for (const candidate of candidates) {
             try {
                 await downloadOne(candidate, record.type, lazyFile, options);
@@ -1649,27 +1690,45 @@
         }
         const examples = [];
         let externalCover = null;
+        let reused = 0;
+        async function saveCover(row, old) {
+            checkCancelled(job.signal);
+            const { record } = row;
+            const existing = row.externalCover || (old?.isCover ? previous.model.cover.fileName : null);
+            try {
+                if (await localFile(root, existing)) {
+                    externalCover = existing;
+                } else {
+                    let source = null;
+                    if (job.legacy && record.type === 'image' && record.fileName && record.imageId) {
+                        const file = await (await fileAt(dir, record.fileName)).getFile();
+                        requireValue(file.size > 0, '示例图片为空，请重试');
+                        source = new Uint8Array(await file.arrayBuffer());
+                    }
+                    externalCover = await saveMediaFile(root, target, row, true, job, source);
+                }
+                row.externalCover = externalCover;
+                row.coverFailed = false;
+            } catch (error) {
+                checkCancelled(job.signal);
+                row.coverFailed = true;
+                job.warn('外部封面下载失败 · ' + mediaLabel(row) + ' · ' + reason(error));
+            }
+            job.advance('封面');
+        }
         for (const row of target.rows) {
             checkCancelled(job.signal);
             const { record } = row;
             const old = prior.get(record.imageId);
             prior.delete(record.imageId);
             const label = mediaLabel(row);
-            if (record.isCover) {
-                const priorCover = old?.isCover ? previous.model.cover.fileName : null;
-                const existing = row.externalCover || priorCover;
-                try {
-                    externalCover = await localFile(root, existing) ? existing : await saveMediaFile(root, target, row, true, job);
-                    row.externalCover = externalCover;
-                    row.coverFailed = false;
-                } catch (error) {
-                    checkCancelled(job.signal);
-                    row.coverFailed = true;
-                    job.warn('外部封面下载失败 · ' + label + ' · ' + reason(error));
-                }
-                job.advance('封面');
+            // 仅首次接管旧版目录时先落实示例，再用它核对同名外部封面。
+            if (record.isCover && !job.legacy) await saveCover(row, old);
+            let name = record.fileName || old?.fileName;
+            if (!name && job.legacy) {
+                name = await legacyImage(dir, row);
+                if (name) reused++;
             }
-            const name = record.fileName || old?.fileName;
             if (await localFile(dir, name)) {
                 record.fileName = name;
                 record.mediaStatus = 'local';
@@ -1690,7 +1749,9 @@
             }
             examples.push(mergeGeneration({ ...record }, old, job));
             job.advance('媒体');
+            if (record.isCover && job.legacy) await saveCover(row, old);
         }
+        if (reused) job.info('已复用旧版示例图片 ' + reused + ' 张');
         if (protectAnonymous) requireValue(target.rows.every(row => row.record.mediaStatus === 'local' && !row.coverFailed), cannotMerge);
         for (const old of prior.values()) {
             const kept = { ...old, isCover: old.isCover && !examples.some(row => row.isCover) };
@@ -1712,16 +1773,19 @@
     async function checkLegacyIdentity(dir, target) {
         // 仅核对本次确定的主 TXT 已明确声明的身份；不扫描历史目录，也不把 TXT 用作 V2 数据源。
         const text = await readText(dir, txtName(target));
-        if (!text) return;
+        if (!text) return false;
         const otherSite = target.common.source === 'civitai' ? /^uuid:\s*\S+/m : /^modelVersionId:\s*\S+/m;
         requireValue(!otherSite.test(text), '现有 TXT 属于其他平台，请改选目录');
         const identity = target.common.source === 'civitai'
             ? { modelId: target.common.modelId, modelVersionId: target.common.modelVersionId, modelFile: target.common.modelFile }
             : { uuid: target.details.sourceExtra.uuid };
+        let verified = target.common.source === 'civitai' && !target.ambiguousFile;
         for (const [key, value] of Object.entries(identity)) {
-            const saved = text.match(new RegExp('^' + key + ':[ \\t]*(.+?)[ \\t]*$', 'm'))?.[1];
-            requireValue(!saved || saved === value, '旧 TXT 的模型、版本或文件不符，请改选目录');
+            const matches = [...text.matchAll(new RegExp('^' + key + ':[ \\t]*(.+?)[ \\t]*$', 'gm'))];
+            requireValue(matches.every(m => m[1] === value), '旧 TXT 的模型、版本或文件不符，请改选目录');
+            if (!value || matches.length !== 1) verified = false;
         }
+        return verified;
     }
 
     function legacyFiles(target, result) {
@@ -1798,7 +1862,7 @@
             for (const name of groupNames) await checkWritable(await fileAt(dir, name));
         }
         if (job.retry) requireValue(previous?.model.generationId === target.publishedId, '资料已由其他任务更新，请重新采集');
-        if (!previous) await checkLegacyIdentity(dir, target);
+        job.legacy = !previous && await checkLegacyIdentity(dir, target);
         job.total = target.rows.filter(row => !row.queried || row.problem).length +
             target.rows.length + Number(target.rows.some(row => row.record.isCover)) + 4;
         job.stage = '读取生成参数';

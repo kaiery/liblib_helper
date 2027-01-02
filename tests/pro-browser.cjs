@@ -152,6 +152,59 @@ async function testMossVersion(page) {
     assert.equal(await page.locator('.chp-version').getAttribute('title'), 'MOSS 3 DEEPSICK');
 }
 
+async function testLegacyImages(page) {
+    await page.evaluate(async () => {
+        const root = await navigator.storage.getDirectory();
+        const dir = await root.getDirectoryHandle('BlackRose V1', { create: true });
+        const write = async (folder, name, content) => {
+            const file = await folder.getFileHandle(name, { create: true });
+            const stream = await file.createWritable();
+            await stream.write(content);
+            await stream.close();
+        };
+        await write(dir, 'BlackRose.txt', 'modelId: 2818910\nmodelFile: BlackRose V1.safetensors\nmodelVersionId: 3179704');
+        // 旧版缺少首图的目录内副本，只有外部封面。文件名为 JPEG，字节是 PNG。
+        const canvas = new OffscreenCanvas(32, 48);
+        canvas.getContext('2d').fillRect(0, 0, 32, 48);
+        const png = await canvas.convertToBlob({ type: 'image/png' });
+        await write(root, 'BlackRose V1.jpeg', png);
+        const images = [];
+        for (let i = 0; i < 20; i++) {
+            const id = 138192937 + i;
+            images.push({ id, width: 32, height: 48, type: 'image', url: 'https://media.example.org/' + id + '.jpeg' });
+            if (i) await write(dir, id + '.jpeg', png);
+        }
+        window.showDirectoryPicker = () => Promise.resolve(root);
+        const fetchOther = window.fetch;
+        window.fetch = (url, init) => String(url).includes('/api/v1/models/') ? Response.json({
+            id: 2818910, name: 'BlackRose', modelVersions: [{ id: 3179704, name: 'Krea2 - V1', images,
+                files: [{ name: 'BlackRose V1.safetensors' }] }]
+        }) : fetchOther(url, init);
+        window.GM_xmlhttpRequest = args => {
+            calls.push(args.url);
+            png.arrayBuffer().then(response => args.onload({ status: 200, response }));
+            return { abort() {} };
+        };
+    });
+    const save = page.locator('[data-helper-action="download-civitai"]');
+    await save.click();
+    await page.locator('.chp-receipt').waitFor();
+    assert.match(await page.locator('.chp-log').inputValue(), /复用旧版示例图片 19 张/);
+    const checkFiles = () => page.evaluate(async () => {
+        const root = await navigator.storage.getDirectory();
+        const dir = await root.getDirectoryHandle('BlackRose V1');
+        const read = async name => JSON.parse(await (await (await dir.getFileHandle(name)).getFile()).text());
+        const rows = (await read('example.json')).examples;
+        return { calls, cover: (await read('model.json')).cover.fileName, count: rows.length,
+            complete: rows.every(r => r.fileName === r.imageId + '.jpeg' && r.prompt && r.mediaStatus === 'local') };
+    });
+    const expected = { calls: ['https://media.example.org/138192937.jpeg'], cover: 'BlackRose V1.jpeg', count: 20, complete: true };
+    assert.deepEqual(await checkFiles(), expected);
+    await save.click();
+    await page.waitForFunction(() => !document.querySelector('[data-helper-action="download-civitai"]').disabled);
+    assert.deepEqual(await checkFiles(), expected);
+}
+
 async function testLiblibFeedback(page) {
     await page.evaluate(() => {
         const data = document.createElement('script');
@@ -418,6 +471,9 @@ async function testLiblibFeedback(page) {
         await page.goto('https://civitai.red/models/10/demo?modelVersionId=101');
         await inject();
         await testModelFeedback(page);
+        await page.goto('https://civitai.red/models/2818910/blackrose-anime-style-krea2?modelVersionId=3179704');
+        await inject();
+        await testLegacyImages(page);
         await page.goto('https://www.liblib.ai/modelinfo/demo');
         await inject();
         await testLiblibFeedback(page);
